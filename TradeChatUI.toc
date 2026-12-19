@@ -9,3 +9,4 @@
 
 TradeChatUI.lua
 Core\Util.lua
+Core\DB.lua
