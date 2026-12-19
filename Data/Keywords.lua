@@ -28,7 +28,7 @@ Keywords.LF_NOUNS = {
   "leatherworking", "engineering", "rogue", "lockpicking", "lock box", "junkbox", "open box",
   "port", "portal", "summon", "summons", "lockpick", "lockbox",
   "water", "food", "healthstone",
-  "can make", "can craft", "who can",
+  "can make", "can craft", "who can", "someone to open", "anyone to open",
 }
 
 -- Group-finder noise (-> CHATTER unless the line carries a WTS/WTB token).
