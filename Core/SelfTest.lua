@@ -121,6 +121,38 @@ function SelfTest.RunAdvertiser()
   return blocked.name == "BLOCKED" and blocked.reason == "EMPTY"
 end
 
+-- Hub: pure Evaluate over a canned api, Cue limiter over an injected clock, and the tip truth table. No live WoW state.
+function SelfTest.RunHub()
+  local H = ns.Hub
+  if not (H and H.Evaluate and H.NewCue and H.ShouldShowLauncherTip) then return false end
+  local maps = { [10] = { mapType = 2, parentMapID = 1 }, [100] = { mapType = 3, parentMapID = 10 },
+                 [101] = { mapType = 5, parentMapID = 100 }, [200] = { mapType = 3, parentMapID = 10 } }
+  local function api(map, trade)
+    return { TradeIndex = function() return trade end, GetBestMapForUnit = function() return map end,
+             IsCityMap = function(id) return id == 100 end, GetMapInfo = function(id) return maps[id] end,
+             IsSecret = function() return false end, ContinentType = 2 }
+  end
+  local city = H.Evaluate(api(101, nil))
+  if not (city.visible and city.status == "TRADE_NOT_JOINED") then return false end
+  local trade = H.Evaluate(api(200, 2))
+  if not (trade.visible and trade.status == "TRADE_AVAILABLE") then return false end
+  if H.Evaluate(api(200, nil)).visible then return false end
+  local clock, unseen, pulses = 100, 0, 0
+  local cue = H.NewCue({ clock = function() return clock end, countUnseen = function() return unseen end,
+    launcherVisible = function() return true end, pulse = function() pulses = pulses + 1 end })
+  unseen = 120; cue:Recount()
+  if cue:BadgeText() ~= "99+" or pulses ~= 1 then return false end
+  clock = 102; unseen = 121; cue:Recount()
+  if pulses ~= 1 then return false end
+  clock = 106; unseen = 122; cue:Recount()
+  if pulses ~= 2 then return false end
+  cue:OnWindow(true)
+  if cue:BadgeText() ~= nil then return false end
+  local T = H.ShouldShowLauncherTip
+  return T(true, false, false) == true and T(true, true, false) == false and T(true, false, true) == false
+    and T(false, false, false) == false and T(nil, nil, nil) == false
+end
+
 local function yn(v) return v and "yes" or "no" end
 
 -- Informational, non-failing probes.
@@ -150,6 +182,14 @@ function SelfTest.Probes()
   out[#out + 1] = ("Capture: seen %d \194\183 locked %d \194\183 chatter %d"):format(st.seen, st.locked, st.chatter)
   local okSend, why = ns.Channel.CanSend()
   out[#out + 1] = "CanSend: " .. (okSend and "yes" or ("no (" .. tostring(why) .. ")"))
+  -- Hub probe (non-failing): live city/Trade state
+  local okH, hs = pcall(function() return ns.Hub.Evaluate() end)
+  if okH and type(hs) == "table" then
+    out[#out + 1] = ("Hub: %s \194\183 inCity=%s \194\183 mapID=%s (/tcui debug hub for detail)"):format(
+      tostring(hs.status), tostring(hs.inCity), tostring(hs.mapID))
+  else
+    out[#out + 1] = "Hub: probe error"
+  end
   return out
 end
 
@@ -158,13 +198,14 @@ function SelfTest.Run()
   local ttl, dedup, buf = SelfTest.RunTTL(), SelfTest.RunDedup(), SelfTest.RunBuffer()
   local okR, rel = pcall(SelfTest.RunRelevance)
   local okA, adv = pcall(SelfTest.RunAdvertiser)
-  rel, adv = okR and rel or false, okA and adv or false
+  local okH, hub = pcall(SelfTest.RunHub)
+  rel, adv, hub = okR and rel or false, okA and adv or false, okH and hub or false
   local function word(b) return b and "PASS" or "FAIL" end
-  local line = ("TradeChatUI self-test: Parser %s (%d/%d) \194\183 TTL %s \194\183 Dedup %s \194\183 Buffer %s \194\183 Relevance %s \194\183 Advertiser %s"):format(
-    word(pOK), pN, pT, word(ttl), word(dedup), word(buf), word(rel), word(adv))
+  local line = ("TradeChatUI self-test: Parser %s (%d/%d) \194\183 TTL %s \194\183 Dedup %s \194\183 Buffer %s \194\183 Relevance %s \194\183 Advertiser %s \194\183 Hub %s"):format(
+    word(pOK), pN, pT, word(ttl), word(dedup), word(buf), word(rel), word(adv), word(hub))
   ns.Print(line)
   for _, p in ipairs(SelfTest.Probes()) do ns.Print("  " .. p) end
-  return pOK and ttl and dedup and buf and rel and adv, line
+  return pOK and ttl and dedup and buf and rel and adv and hub, line
 end
 
 ns.commands.test = function() SelfTest.Run() end

@@ -360,6 +360,23 @@ local function debugChannel()
     .. " tradeLinesSeen=" .. tostring(ns.Capture.stats.seen))
 end
 
+-- Gate 2 spike S-10 (TCUI-007): map chain + IsCityMap per step, Trade index, IsResting (probe only), API existence.
+local function debugHub()
+  if not (ns.Hub and ns.Hub.DebugInfo) then ns.Print("debug hub: Hub module not loaded") return end
+  local d = ns.Hub.DebugInfo()
+  ns.Print("debug hub: mapID=" .. tostring(d.mapID) .. " tradeIndex=" .. tostring(d.tradeIndex)
+    .. " IsCityMap exists=" .. tostring(d.hasIsCityMap) .. " IsResting=" .. tostring(d.isResting))
+  for _, e in ipairs(d.chain) do
+    ns.Print(("  step %d: id=%s name=%s mapType=%s parent=%s IsCityMap=%s"):format(e.step, tostring(e.id),
+      tostring(e.name), tostring(e.mapType), tostring(e.parent), tostring(e.isCity)))
+  end
+  ns.Print("  ChatFrameToggleVoice*Button exists=" .. tostring(d.hasVoiceToggle)
+    .. " EnumerateServerChannels exists=" .. tostring(d.hasEnumerateServerChannels))
+  local s = d.state
+  if s then ns.Print("  hub state: visible=" .. tostring(s.visible) .. " status=" .. tostring(s.status)
+    .. " inCity=" .. tostring(s.inCity)) end
+end
+
 ns.commands.debug = function(rest)
   local sub = (tostring(rest or ""):match("^(%S*)") or ""):lower()
   if sub == "spike" then
@@ -368,6 +385,8 @@ ns.commands.debug = function(rest)
     spikeLog("/join " .. SPIKE_CHANNEL .. " then click. Echo + ADDON_ACTION_* are logged here.")
   elseif sub == "channel" then
     debugChannel()
+  elseif sub == "hub" then
+    debugHub()
   elseif sub == "spells" then
     if ns.Scanner and ns.Scanner.DebugSpells then
       local out = ns.Scanner.DebugSpells()
@@ -375,7 +394,7 @@ ns.commands.debug = function(rest)
       for _, l in ipairs(out or {}) do ns.Print("  " .. l) end
     end
   else
-    ns.Print("debug: spike | channel | spells")
+    ns.Print("debug: spike | channel | hub | spells")
   end
 end
 
