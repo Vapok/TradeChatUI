@@ -32,4 +32,5 @@ UI\AdvertisePage.lua
 UI\Options.lua
 UI\Watchlist.lua
 UI\Launcher.lua
+UI\Changelog.lua
 Core\SelfTest.lua
