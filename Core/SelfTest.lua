@@ -172,6 +172,22 @@ function SelfTest.RunChangelog()
   return true
 end
 
+-- TCUI-012: lockbox resolver + %sl% expander over scratch data only (no session state, no live skills, no sends).
+function SelfTest.RunSkills()
+  local L, A = ns.Lockboxes, ns.Advertiser
+  if not (L and L.Resolve and A and A.ExpandVariables) then return false end
+  local box, req = L.Resolve({}, { ["thorium lockbox"] = true }, { "thorium", "lockbox", "thorium lockbox" })
+  if not (box and box.short == "Thorium" and req == 225) then return false end
+  if L.Resolve({}, { ["thorium bars"] = true }, { "thorium", "bars", "thorium bars" }) ~= nil then return false end
+  local byId = L.Resolve({ [5759] = true }, {}, {})
+  if not (byId and byId.short == "Thorium") then return false end
+  local skills = { lockpicking = 225, enchanting = 300 }
+  local out, info = A.ExpandVariables("Lockpicking (%sl%) Enchanting %skill_level% %lockpicking%", skills)
+  if out ~= "Lockpicking (225) Enchanting 300 225" or info.tokens ~= 3 or info.unresolved ~= 0 then return false end
+  out, info = A.ExpandVariables("Lockpicking (%sl%) pst", {})
+  return out == "Lockpicking pst" and info.unresolved == 1 and not out:find("%", 1, true)
+end
+
 local function yn(v) return v and "yes" or "no" end
 
 -- Informational, non-failing probes.
@@ -219,13 +235,15 @@ function SelfTest.Run()
   local okA, adv = pcall(SelfTest.RunAdvertiser)
   local okH, hub = pcall(SelfTest.RunHub)
   local okC, chg = pcall(SelfTest.RunChangelog)
+  local okS, skl = pcall(SelfTest.RunSkills)
   rel, adv, hub, chg = okR and rel or false, okA and adv or false, okH and hub or false, okC and chg or false
+  skl = okS and skl or false
   local function word(b) return b and "PASS" or "FAIL" end
-  local line = ("TradeChatUI self-test: Parser %s (%d/%d) \194\183 TTL %s \194\183 Dedup %s \194\183 Buffer %s \194\183 Relevance %s \194\183 Advertiser %s \194\183 Hub %s \194\183 Changelog %s"):format(
-    word(pOK), pN, pT, word(ttl), word(dedup), word(buf), word(rel), word(adv), word(hub), word(chg))
+  local line = ("TradeChatUI self-test: Parser %s (%d/%d) \194\183 TTL %s \194\183 Dedup %s \194\183 Buffer %s \194\183 Relevance %s \194\183 Advertiser %s \194\183 Hub %s \194\183 Changelog %s \194\183 Skills %s"):format(
+    word(pOK), pN, pT, word(ttl), word(dedup), word(buf), word(rel), word(adv), word(hub), word(chg), word(skl))
   ns.Print(line)
   for _, p in ipairs(SelfTest.Probes()) do ns.Print("  " .. p) end
-  return pOK and ttl and dedup and buf and rel and adv and hub and chg, line
+  return pOK and ttl and dedup and buf and rel and adv and hub and chg and skl, line
 end
 
 ns.commands.test = function() SelfTest.Run() end
