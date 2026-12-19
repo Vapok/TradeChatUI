@@ -34,7 +34,7 @@ local REASONS = {
                     why = "Your profession can learn this recipe, but you have not learned it yet." },
   MAT           = { label = "Profession Mat",    token = "reasonMat",
                     why = "A crafting material for one of your professions." },
-  PROFESSION    = { label = "Your profession",   token = "reasonKnownRecipe",
+  PROFESSION    = { label = "Your Profession",   token = "reasonKnownRecipe",
                     why = "Someone is asking for a profession you have." },
   CLASS_ITEM    = { label = "Class Item",        token = "reasonClassItem",
                     why = "Gear your class and level can use." },
@@ -47,20 +47,6 @@ FeedRow.REASONS = REASONS
 function FeedRow.FormatClock(seconds)
   seconds = math.max(0, math.floor((tonumber(seconds) or 0) + 0.5))
   return string.format("%d:%02d", math.floor(seconds / 60), seconds % 60)
-end
-
--- First match of the page's list (CAN_HELP -> canHelp, MIGHT_BUY -> mightBuy)
-function FeedRow.PageMatches(listing, pageKey)
-  local m = listing and listing.matches
-  if not m then return nil end
-  if pageKey == "CAN_HELP" then return m.canHelp end
-  if pageKey == "MIGHT_BUY" then return m.mightBuy end
-  return nil
-end
-
-function FeedRow.IsSeen(listing, pageKey)
-  if pageKey == "CAN_HELP" then return listing.seenCanHelp and true or false end
-  return listing.seenMightBuy and true or false
 end
 
 local function classColor(class)
@@ -127,7 +113,12 @@ end
 local function refreshHover(row)
   local over = row:IsMouseOver()
   row.hover = over
-  row.Bg:SetColorTexture(over and C.bg3[1] or C.bg1[1], over and C.bg3[2] or C.bg1[2], over and C.bg3[3] or C.bg1[3], 1)
+  local rel = row.listing and ns.Store.IsRelevant(row.listing)
+  local c
+  if rel then c = over and C.matchHover or C.matchTint else c = over and C.bg3 or C.bg1 end
+  row.Bg:SetColorTexture(c[1], c[2], c[3], 1)
+  local r = (rel and over) and C.trim or C.rule
+  row.Rule:SetColorTexture(r[1], r[2], r[3], 1)
   local a = over and 1 or 0.6
   for _, b in ipairs(row.Actions) do b:SetAlpha(a) end
 end
@@ -177,11 +168,12 @@ local function build(row)
   row.Rule:SetPoint("BOTTOMLEFT")
   row.Rule:SetPoint("BOTTOMRIGHT")
 
-  row.NewEdge = row:CreateTexture(nil, "ARTWORK")
-  row.NewEdge:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 1)
-  row.NewEdge:SetWidth(3)
-  row.NewEdge:SetPoint("TOPLEFT")
-  row.NewEdge:SetPoint("BOTTOMLEFT")
+  row.MatchBar = row:CreateTexture(nil, "ARTWORK")
+  row.MatchBar:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 1)
+  row.MatchBar:SetWidth(4)
+  row.MatchBar:SetPoint("TOPLEFT")
+  row.MatchBar:SetPoint("BOTTOMLEFT")
+  row.MatchBar:Hide()
 
   -- Icon (hover -> native item tooltip)
   row.IconBtn = CreateFrame("Button", nil, row)
@@ -407,8 +399,7 @@ end
 function FeedRow.Update(row)
   local l = row.listing
   if not l then return end
-  local list = FeedRow.PageMatches(l, row.pageKey)
-  local m = list and list[1]
+  local m = ns.Store.FirstMatch(l)
   row.match = m
 
   local icon, itemID = itemIcon(l)
@@ -416,7 +407,7 @@ function FeedRow.Update(row)
   row.iconLink = firstItemLink(l)
   row.IconBtn:EnableMouse(row.iconLink ~= nil)
 
-  row.Intent:Set(l.primary)
+  row.Intent:Set((l.parsed and l.parsed.badge) or l.primary)
   row.Sender:SetText(ns.Names.Display(l.sender))
   row.Sender:SetTextColor(classColor(l.class))
 
@@ -442,7 +433,8 @@ function FeedRow.Update(row)
   row.Chip:SetShown(rc >= 2)
   row.Chip.Label:SetText("x" .. rc)
 
-  row.NewEdge:SetShown(not FeedRow.IsSeen(l, row.pageKey))
+  row.MatchBar:SetShown(ns.Store.IsRelevant(l))
+  refreshHover(row)
   FeedRow.Tick(row)
 end
 

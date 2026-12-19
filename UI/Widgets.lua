@@ -35,6 +35,9 @@ local HEX = {
   bevel = "F3D98A", labelActive = "FFF1CC",
   badgeBgA = "120C05", badgeBgI = "120A05", badgeTextA = "FFE27A",
   tipBg = "0B0806",
+  -- AD-03 §3.3 additions (match highlight, difficulty colours)
+  matchTint = "2B2110", matchHover = "3A2C14",
+  diffOptimal = "FF8040", diffMedium = "FFD100", diffEasy = "6CCB5F", diffTrivial = "9D9D9D",
 }
 local C = {}
 for k, v in pairs(HEX) do C[k] = rgb(v) end
@@ -55,7 +58,7 @@ end
 function W.IntentColor(intent)
   if intent == "WTB" then return C.intentWTB end
   if intent == "WTS" then return C.intentWTS end
-  if intent == "LF" then return C.intentLF end
+  if intent == "LF" or intent == "LFW" then return C.intentLF end
   return C.textMuted
 end
 
@@ -455,10 +458,10 @@ function W.Pill(parent, height)
   return p
 end
 
--- Solid intent badge (WTB / WTS / LF), dark text
+-- Solid intent badge (WTB / WTS / LF / LFW), dark text
 function W.IntentBadge(parent)
   local b = W.NewFrame(parent)
-  b:SetSize(34, 17)
+  b:SetSize(38, 17)
   b.Label = W.Text(b, "caption", "", "CENTER", "badgeText")
   b.Label:SetAllPoints()
   function b:Set(intent)
@@ -787,3 +790,81 @@ function W.Tab(parent, kind, label)
   t:Relayout()
   return t
 end
+
+----------------------------------------------------------------------
+-- W.Segmented (AD-03 §4.5): flat toggle. items = { {key, label}, ... }; unnamed frames only.
+----------------------------------------------------------------------
+function W.Segmented(parent, items, onSelect)
+  local f = W.NewFrame(parent)
+  f:SetHeight(28)
+  W.Paint(f, "bg0", "line")
+  f.segs, f.byKey, f.activeKey = {}, {}, nil
+
+  local function paint(seg)
+    local active = (f.activeKey == seg.key)
+    if active then
+      W.Paint(seg, "bg3", "trim")
+      W.SetColor(seg.Label, "labelActive")
+    else
+      if seg.hover then
+        W.Paint(seg, "bg0", "trimQuiet")
+        W.SetColor(seg.Label, "text")
+      else
+        W.Paint(seg, "bg0", "line")
+        W.SetColor(seg.Label, "textMuted")
+      end
+    end
+    seg.Underline:SetShown(active)
+  end
+
+  local function relayout()
+    local x = 0
+    for _, seg in ipairs(f.segs) do
+      local w = math.max(56, math.ceil((seg.Label:GetStringWidth() or 0) + 24))
+      seg:SetWidth(w)
+      seg:ClearAllPoints()
+      seg:SetPoint("TOPLEFT", f, "TOPLEFT", x, 0)
+      seg:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", x, 0)
+      x = x + w
+    end
+    f:SetWidth(math.max(1, x))
+  end
+
+  for _, it in ipairs(items or {}) do
+    local seg = W.NewFrame(f, "Button")
+    seg.key = it[1]
+    seg.Label = W.Text(seg, "label", it[2] or "", "CENTER", "textMuted")
+    seg.Label:SetPoint("CENTER")
+    seg.Underline = seg:CreateTexture(nil, "OVERLAY")
+    seg.Underline:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 1)
+    seg.Underline:SetHeight(2)
+    seg.Underline:SetPoint("BOTTOMLEFT", seg, "BOTTOMLEFT", 1, 1)
+    seg.Underline:SetPoint("BOTTOMRIGHT", seg, "BOTTOMRIGHT", -1, 1)
+    seg.Underline:Hide()
+    seg:SetScript("OnEnter", function(self) self.hover = true; paint(self) end)
+    seg:SetScript("OnLeave", function(self) self.hover = false; paint(self) end)
+    seg:SetScript("OnClick", function(self)
+      f:SetActive(self.key)
+      if onSelect then onSelect(self.key) end
+    end)
+    f.segs[#f.segs + 1] = seg
+    f.byKey[seg.key] = seg
+    paint(seg)
+  end
+
+  function f:SetActive(key)
+    self.activeKey = key
+    for _, seg in ipairs(self.segs) do paint(seg) end
+  end
+
+  function f:SetLabel(key, text)
+    local seg = self.byKey[key]
+    if not seg then return end
+    seg.Label:SetText(text or "")
+    relayout()
+  end
+
+  relayout()
+  return f
+end
+
