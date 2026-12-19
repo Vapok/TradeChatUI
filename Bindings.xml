@@ -1,0 +1,4 @@
+<Bindings>
+  <Binding name="TCUI_TOGGLE" header="TRADECHATUI" category="ADDONS">SlashCmdList.TRADECHATUI("toggle")</Binding>
+  <Binding name="TCUI_POST_AD" category="ADDONS">SlashCmdList.TRADECHATUI("postad")</Binding>
+</Bindings>

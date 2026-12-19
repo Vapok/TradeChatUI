@@ -191,5 +191,14 @@ end)
 
 ns.commands.options = function() ns.OpenOptions() end
 
+-- Key binding labels (Bindings.xml is auto-loaded by the client; it must NOT be listed in the .toc)
+BINDING_HEADER_TRADECHATUI = "TradeChatUI"
+BINDING_NAME_TCUI_TOGGLE = "Toggle TradeChatUI"
+BINDING_NAME_TCUI_POST_AD = "Post Ad"
+
+-- Route for the TCUI_POST_AD binding: harmless no-op until the advertiser lands (C20 replaces it).
+-- The binding body runs on the key press, which is the hardware event the advertiser will need.
+ns.commands.postad = ns.commands.postad or function() end
+
 SLASH_TRADECHATUI1 = "/tcui"
 SlashCmdList.TRADECHATUI = function(msg) ns.Dispatch(msg) end
