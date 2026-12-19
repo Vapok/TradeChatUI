@@ -30,4 +30,5 @@ UI\TradeChatPage.lua
 UI\AdvertisePage.lua
 UI\Options.lua
 UI\Watchlist.lua
+UI\Launcher.lua
 Core\SelfTest.lua
