@@ -173,6 +173,7 @@ local function refreshCounter(p)
   local c = C[token]
   p.BarFill:SetColorTexture(c[1], c[2], c[3], 1)
   p.BarFill:SetWidth(math.max(1, p.Bar:GetWidth() * math.min(n, MAX_VISIBLE) / MAX_VISIBLE))
+  p.Bar:SetShown(n <= MAX_VISIBLE)
   if n > MAX_VISIBLE then
     p.OverNote:SetText("Ad is " .. (n - MAX_VISIBLE) .. " characters too long")
     p.OverNote:Show()
@@ -234,6 +235,7 @@ local function refreshActionBar(p)
   local info = Advertiser.Info()
   local running = Advertiser.IsRunning()
   p.StartStop:SetText(running and "Stop campaign" or "Start campaign")
+  p.StartStop:SetVariant(running and "danger" or "primary")
   local interval = ns.G().adDefaults and ns.G().adDefaults.interval or Advertiser.INTERVAL_DEFAULT
   local m = AdvertisePage.ButtonModel(info.state, info, interval)
   -- status text
@@ -789,12 +791,17 @@ end
 -- Zone 3: Message Composer (internal stack is tightened in C59; controls kept working here)
 ----------------------------------------------------------------------
 local function buildSlider(p, card)
-  local label = W.Text(card, "label", "Repeat every", "LEFT", "textMuted")
-  label:SetPoint("TOPLEFT", p.Bar, "BOTTOMLEFT", 0, -14)
-  local s = CreateFrame("Slider", nil, card, "BackdropTemplate")
+  local row = CreateFrame("Frame", nil, card)
+  row:SetHeight(28)
+  p.TimerRow = row
+  local label = W.Text(row, "label", "Repeat every", "LEFT", "textMuted")
+  label:SetPoint("LEFT", row, "LEFT", 0, 0)
+  label:SetWidth(80)
+  p.TimerLabel = label
+  local s = CreateFrame("Slider", nil, row, "BackdropTemplate")
   s:SetOrientation("HORIZONTAL")
   s:SetSize(196, 14)
-  s:SetPoint("LEFT", label, "RIGHT", 12, 0)
+  s:SetPoint("LEFT", label, "RIGHT", 4, 0)
   s:SetMinMaxValues(Advertiser.INTERVAL_MIN, Advertiser.INTERVAL_MAX)
   s:SetValueStep(15)
   if s.SetObeyStepOnDrag then s:SetObeyStepOnDrag(true) end
@@ -803,8 +810,9 @@ local function buildSlider(p, card)
   local thumb = s:GetThumbTexture()
   if thumb then thumb:SetSize(10, 18); thumb:SetVertexColor(C.gold[1], C.gold[2], C.gold[3], 1) end
   p.Slider = s
-  p.SliderValue = W.Text(card, "body", "3:00", "LEFT", "gold")
-  p.SliderValue:SetPoint("LEFT", s, "RIGHT", 10, 0)
+  p.SliderValue = W.Text(row, "body", "3:00", "LEFT", "gold")
+  p.SliderValue:SetPoint("LEFT", s, "RIGHT", 4, 0)
+  p.SliderValue:SetWidth(32)
   s:SetScript("OnValueChanged", function(self, v)
     local val = Advertiser.ClampInterval(v)
     p.SliderValue:SetText(AdvertisePage.FormatClock(val))
@@ -816,7 +824,7 @@ end
 
 local function buildActionRow(p, card)
   local bar = CreateFrame("Frame", nil, card)
-  bar:SetHeight(40)
+  bar:SetHeight(30)
   bar:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 12, 10)
   bar:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -12, 10)
   p.ActionBar = bar
@@ -920,13 +928,17 @@ local function buildComposer(p)
   p.SkillHint:SetWordWrap(false)
   p.SkillHint:SetHeight(14)
   p.SkillHint:SetText(AdvertisePage.SkillHintText(Advertiser.LiveSkills().lockpicking))
-  W.AttachTooltip(holder, "Message", "%sl% or %skill_level% = your live skill in the profession named in this ad.\nIt is read when you post, so a rank-up needs no edit.")
+  W.AttachTooltip(holder, "Message", function()
+    local t = "%sl% or %skill_level% = your live skill in the profession named in this ad.\nIt is read when you post, so a rank-up needs no edit."
+    if p.compactH then t = t .. "\n" .. (p.SkillHint:GetText() or "") end
+    return t
+  end)
 
   -- live preview
   local pv = W.NewFrame(card)
   W.Paint(pv, "bg0", "line")
-  pv:SetHeight(56)
-  pv:SetPoint("TOPLEFT", holder, "BOTTOMLEFT", 0, -20)
+  pv:SetHeight(58)
+  pv:SetPoint("TOPLEFT", p.SkillHint, "BOTTOMLEFT", -2, -8)
   pv:SetPoint("RIGHT", card, "RIGHT", -12, 0)
   p.PreviewBox = pv
   local m = CreateFrame("ScrollingMessageFrame", nil, pv)
@@ -947,10 +959,15 @@ local function buildComposer(p)
   p.Preview = m
 
   -- counter: bar + "N / 255"
-  p.Bar = CreateFrame("Frame", nil, card)
+  local crow = CreateFrame("Frame", nil, card)
+  crow:SetHeight(14)
+  crow:SetPoint("TOPLEFT", pv, "BOTTOMLEFT", 0, -4)
+  crow:SetPoint("RIGHT", card, "RIGHT", -12, 0)
+  p.CounterRow = crow
+  p.Bar = CreateFrame("Frame", nil, crow)
   p.Bar:SetHeight(8)
-  p.Bar:SetPoint("TOPLEFT", pv, "BOTTOMLEFT", 0, -8)
-  p.Bar:SetPoint("RIGHT", card, "RIGHT", -100, 0)
+  p.Bar:SetPoint("LEFT", crow, "LEFT", 0, 0)
+  p.Bar:SetPoint("RIGHT", crow, "RIGHT", -88, 0)
   local barBg = p.Bar:CreateTexture(nil, "BACKGROUND")
   barBg:SetAllPoints()
   barBg:SetColorTexture(C.bg0[1], C.bg0[2], C.bg0[3], 1)
@@ -958,13 +975,15 @@ local function buildComposer(p)
   p.BarFill:SetPoint("TOPLEFT")
   p.BarFill:SetPoint("BOTTOMLEFT")
   p.BarFill:SetWidth(1)
-  p.Counter = W.Text(card, "body", "0 / " .. MAX_VISIBLE, "RIGHT", "positive")
+  p.Counter = W.Text(crow, "body", "0 / " .. MAX_VISIBLE, "RIGHT", "positive")
   p.Counter:SetPoint("LEFT", p.Bar, "RIGHT", 8, 0)
-  p.Counter:SetPoint("RIGHT", card, "RIGHT", -12, 0)
-  p.OverNote = W.Text(card, "caption", "", "LEFT", "negative")
-  p.OverNote:SetPoint("TOPLEFT", p.Bar, "BOTTOMLEFT", 0, -2)
+  p.Counter:SetPoint("RIGHT", crow, "RIGHT", 0, 0)
+  p.OverNote = W.Text(crow, "caption", "", "LEFT", "negative")
+  p.OverNote:SetPoint("LEFT", crow, "LEFT", 0, 0)
+  p.OverNote:SetPoint("RIGHT", p.Bar, "RIGHT", 0, 0)
+  p.OverNote:SetWordWrap(false)
   p.OverNote:Hide()
-  p.Counter:SetHeight(16)
+  p.Counter:SetHeight(14)
   local hit = CreateFrame("Frame", nil, card)
   hit:SetAllPoints(p.Counter)
   hit:EnableMouse(true)
@@ -979,7 +998,7 @@ local function buildComposer(p)
     if Advertiser.IsRunning() then Advertiser.Check() end
     refreshStatus(p); refreshActionBar(p)
   end)
-  p.Spacing:SetPoint("TOPLEFT", p.Bar, "BOTTOMLEFT", 0, -40)
+  p.Spacing:SetPoint("LEFT", p.SliderValue, "RIGHT", 8, 0)   -- relayout() moves it to its own row at default size
   p.SpacingN = W.EditBox(card, 36, 22)
   p.SpacingN:SetPoint("LEFT", p.Spacing.Label, "RIGHT", 6, 0)
   p.SpacingN:SetNumeric(true)
@@ -992,10 +1011,13 @@ local function buildComposer(p)
     if Advertiser.IsRunning() then Advertiser.Check() end
     refreshStatus(p); refreshActionBar(p)
   end)
-  local tl = W.Text(card, "body", "lines since my last post", "LEFT")
-  tl:SetPoint("LEFT", p.SpacingN, "RIGHT", 6, 0)
+  local tl = W.Text(card, "body", "lines", "LEFT")
+  tl:SetPoint("LEFT", p.SpacingN, "RIGHT", 4, 0)
   p.SpacingStatus = W.Text(card, "caption", "", "LEFT", "warning")
   p.SpacingStatus:SetPoint("LEFT", tl, "RIGHT", 10, 0)
+  p.SpacingCaption = W.Text(card, "caption", "since my last post (not the first)", "LEFT", "textMuted")
+  p.SpacingCaption:SetHeight(14)
+  p.SpacingCaption:SetWordWrap(false)
   W.AttachTooltip(p.Spacing, "Spacing guardrail", "Hold the ad until other players have posted this many Trade lines since your last post (1 to 10).")
 
   buildActionRow(p, card)
@@ -1038,14 +1060,40 @@ local function relayout(p)
   p.Prompt:ClearAllPoints()
   p.Prompt:SetPoint("CENTER", p, "CENTER", 0, 0)
 
-  -- Composer internals: only what must shrink to stay inside 388 px / 268 px until C59 tightens the stack.
+  -- Composer stack (AD-03 6.5), default / compact.
+  -- Top: 30 + 62 + 17 + 66 + 18 + 38 + 36 = 267  /  30 + 44 + 6 + 38 + 4 + 14 + 8 + 28 = 172.
+  -- Bottom (10 inset + action row 30 + 8 + status well 28 / 22): 76 / 70.  267 + 76 = 343 <= 460; 172 + 70 = 242 <= 268.
+  local cc = p.Composer
   p.Holder:SetHeight(compactH and 44 or 62)
   p.SkillHint:SetShown(not compactH)
   p.PreviewBox:ClearAllPoints()
-  p.PreviewBox:SetPoint("TOPLEFT", p.Holder, "BOTTOMLEFT", 0, compactH and -6 or -20)
-  p.PreviewBox:SetPoint("RIGHT", p.Composer, "RIGHT", -12, 0)
-  p.PreviewBox:SetHeight(compactH and 38 or 56)
+  if compactH then
+    p.PreviewBox:SetPoint("TOPLEFT", p.Holder, "BOTTOMLEFT", 0, -6)
+  else
+    p.PreviewBox:SetPoint("TOPLEFT", p.SkillHint, "BOTTOMLEFT", -2, -8)
+  end
+  p.PreviewBox:SetPoint("RIGHT", cc, "RIGHT", -12, 0)
+  p.PreviewBox:SetHeight(compactH and 38 or 58)
+  p.TimerRow:ClearAllPoints()
+  p.TimerRow:SetPoint("TOPLEFT", p.CounterRow, "BOTTOMLEFT", 0, compactH and -8 or -10)
+  p.TimerRow:SetPoint("RIGHT", cc, "RIGHT", -12, 0)
+  p.TimerLabel:SetText(compactW and "Every" or "Repeat every")
+  p.TimerLabel:SetWidth(compactW and 34 or 80)
   p.Slider:SetWidth(compactW and 150 or 196)
+  p.Spacing:ClearAllPoints()
+  p.SpacingCaption:ClearAllPoints()
+  if compactH then
+    -- "[x] Wait for [3] lines" shares the timer row, right of the slider (<= 364 px)
+    p.Spacing:SetPoint("LEFT", p.SliderValue, "RIGHT", 8, 0)
+    p.SpacingCaption:Hide()
+    p.SpacingStatus:Hide()
+  else
+    p.Spacing:SetPoint("TOPLEFT", p.TimerRow, "BOTTOMLEFT", 0, -3)   -- own 22 px row (17 px checkbox)
+    p.SpacingCaption:SetPoint("TOPLEFT", p.TimerRow, "BOTTOMLEFT", 23, -22)
+    p.SpacingCaption:SetPoint("RIGHT", cc, "RIGHT", -12, 0)
+    p.SpacingCaption:Show()
+    p.SpacingStatus:Show()
+  end
   p.StartStop:SetWidth(compactW and 100 or 118)
   p.PostAd:SetWidth(compactW and 176 or 190)
   p.StatusWell:SetHeight(compactH and 22 or 28)
