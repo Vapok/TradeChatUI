@@ -21,6 +21,7 @@ ClassServices.list = {
                  5504, 5505, 5506, 6127, 10138, 10139, 10140, 37420, 27090 },
     patterns = { "water", "food", "mage water", "mage food", "conjured water", "conjured food" } },
   { class = "ROGUE", id = "ROGUE_LOCKPICK", label = "Lockpicking", minLevel = 16,
+    skill = "lockpicking", skillLineID = 633,
     spellIDs = { 1804 },
     patterns = { "lockpick", "lockpicking", "lockbox", "lock box", "open box", "pick lock" } },
   { class = "WARLOCK", id = "LOCK_SUMMON", label = "Warlock Summon", minLevel = 20,

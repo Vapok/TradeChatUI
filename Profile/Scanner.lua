@@ -192,6 +192,87 @@ function Scanner.ScanProfessionList()
 end
 
 ----------------------------------------------------------------------
+-- Skills (Lockpicking is not a GetProfessions entry; AD-02 §9.2)
+----------------------------------------------------------------------
+Scanner.LOCKPICKING_SKILL_ID = 633
+
+local function effectiveOf(info)
+  if type(info) ~= "table" then return nil end
+  local rank, mod = info.skillLevel or info.rank, info.skillModifier or info.modifier
+  if not usable(rank) or type(rank) ~= "number" then return nil end
+  if not usable(mod) or type(mod) ~= "number" then mod = 0 end
+  return rank + math.max(0, mod)
+end
+
+-- Returns effective|nil, rank, modifier (for debug). ByID(633) first, then a by-name scan of the skill lines.
+function Scanner.ReadLockpicking()
+  local S = rawget(_G, "C_SkillInfo")
+  if type(S) ~= "table" then return nil end
+  if type(S.GetSkillLineInfoByID) == "function" then
+    local ok, info = pcall(S.GetSkillLineInfoByID, Scanner.LOCKPICKING_SKILL_ID)
+    if ok then
+      local eff = effectiveOf(info)
+      if eff then return eff, info.skillLevel or info.rank, info.skillModifier or info.modifier or 0 end
+    end
+  end
+  local getLines = S.GetSkillLines or S.GetAllSkillLines
+  local getInfo = S.GetSkillLineInfo
+  if type(getLines) == "function" and type(getInfo) == "function" then
+    local okL, lines = pcall(getLines)
+    if okL and type(lines) == "table" then
+      for _, line in pairs(lines) do
+        local okI, info = pcall(getInfo, line)
+        if okI and type(info) == "table" and usable(info.skillLineName or info.name) then
+          local nm = tostring(info.skillLineName or info.name):lower()
+          if nm == "lockpicking" or nm:find("lockpicking", 1, true) then
+            local eff = effectiveOf(info)
+            if eff then return eff, info.skillLevel or info.rank, info.skillModifier or info.modifier or 0 end
+          end
+        end
+      end
+    end
+  end
+  return nil
+end
+
+function Scanner.ScanSkills()
+  local c = ns.C()
+  if type(c) ~= "table" then return false end
+  local ok, eff = pcall(Scanner.ReadLockpicking)
+  if not ok then eff = nil end
+  local old = c.skills and c.skills.lockpicking
+  if eff == nil and c.skills == nil then return false end
+  c.skills = c.skills or {}
+  c.skills.lockpicking = eff
+  if old ~= eff then changed("skills"); return true end
+  return false
+end
+
+-- Live ranks right now: { [lowerName] = rank }. Never errors.
+function Scanner.LiveSkillRanks()
+  local out = {}
+  pcall(function()
+    local lp = Scanner.ReadLockpicking()
+    if lp then out.lockpicking = lp end
+    local getProfs, getInfo = api("GetProfessions"), api("GetProfessionInfo")
+    if getProfs and getInfo then
+      local ok, a, b, cI, d, e, f = safe(getProfs)
+      if ok then
+        for _, idx in pairs({ a, b, cI, d, e, f }) do
+          if type(idx) == "number" then
+            local okI, name, _, rank = safe(getInfo, idx)
+            if okI and usable(name) and type(name) == "string" and usable(rank) and type(rank) == "number" then
+              out[name:lower()] = rank
+            end
+          end
+        end
+      end
+    end
+  end)
+  return out
+end
+
+----------------------------------------------------------------------
 -- Recipes: ONLY while a profession window is open. Batched, atomic assignment at the end.
 ----------------------------------------------------------------------
 local scanGen = 0
@@ -352,7 +433,7 @@ end
 local handlers = {}
 handlers.TRADE_SKILL_SHOW = function() debounced("recipes", RECIPE_DEBOUNCE, Scanner.ScanRecipes) end
 handlers.TRADE_SKILL_LIST_UPDATE = handlers.TRADE_SKILL_SHOW
-handlers.SKILL_LINES_CHANGED = function() debounced("skill", 1, Scanner.ScanProfessionList) end
+handlers.SKILL_LINES_CHANGED = function() debounced("skill", 1, function() Scanner.ScanProfessionList(); Scanner.ScanSkills() end) end
 handlers.LEARNED_SPELL_IN_TAB = function() Scanner.ScanSpells() end
 handlers.PLAYER_LEVEL_UP = function() Scanner.ScanClassLevel(); Scanner.ScanSpells() end
 handlers.BANKFRAME_OPENED = function() Scanner.ScanBank() end
@@ -398,7 +479,8 @@ function Scanner.Init()
   Scanner.ScanClassLevel()
   Scanner.ScanSpells()
   Scanner.ScanBags()
-  after(3, Scanner.ScanProfessionList)
+  Scanner.ScanSkills()
+  after(3, function() Scanner.ScanProfessionList(); Scanner.ScanSkills() end)
 end
 
 ns.Bus:Register("TCUI_PLAYER_LOGIN", Scanner, Scanner.Init)

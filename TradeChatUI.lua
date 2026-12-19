@@ -377,6 +377,59 @@ local function debugHub()
     .. " inCity=" .. tostring(s.inCity)) end
 end
 
+-- S-13: live skill read (dev-only).
+local function debugSkills()
+  local S = ns.Scanner
+  if not (S and S.ReadLockpicking) then ns.Print("debug skills: Scanner not loaded") return end
+  local eff, rank, mod = S.ReadLockpicking()
+  ns.Print("debug skills: Lockpicking " .. tostring(S.LOCKPICKING_SKILL_ID) .. " rank=" .. tostring(rank)
+    .. " modifier=" .. tostring(mod) .. " effective=" .. tostring(eff))
+  local names = {}
+  local ranks = S.LiveSkillRanks()
+  for name in pairs(ranks) do names[#names + 1] = name end
+  table.sort(names)
+  for _, name in ipairs(names) do ns.Print("  " .. name .. " = " .. tostring(ranks[name])) end
+end
+
+-- S-15: compare Data/Lockboxes.lua levels with item tooltips (dev-only).
+local function debugLockbox()
+  if not (ns.Lockboxes and ns.Lockboxes.LIST) then ns.Print("debug lockbox: Lockboxes not loaded") return end
+  local T, I = rawget(_G, "C_TooltipInfo"), rawget(_G, "C_Item")
+  if not (type(T) == "table" and type(T.GetItemByID) == "function") then
+    ns.Print("debug lockbox: C_TooltipInfo.GetItemByID unavailable") return
+  end
+  local function probe()
+    local mismatches = 0
+    for _, e in ipairs(ns.Lockboxes.LIST) do
+      local ok, data = pcall(T.GetItemByID, e.itemID)
+      local found
+      if ok and type(data) == "table" and type(data.lines) == "table" then
+        for _, line in ipairs(data.lines) do
+          local txt = line and line.leftText
+          if type(txt) == "string" and not ns.IsSecret(txt) then
+            found = txt:match("Lockpicking %((%d+)%)")
+            if found then break end
+          end
+        end
+      end
+      local m = found and tonumber(found)
+      if m == nil then
+        ns.Print("  " .. e.itemID .. " " .. e.short .. " table=" .. e.req .. " tooltip=? (not cached / no line)")
+      elseif m ~= e.req then
+        mismatches = mismatches + 1
+        ns.Print("  " .. e.itemID .. " " .. e.short .. " table=" .. e.req .. " tooltip=" .. m .. "  MISMATCH")
+      end
+    end
+    ns.Print("debug lockbox: " .. mismatches .. " mismatch(es)")
+  end
+  if type(I) == "table" and type(I.RequestLoadItemDataByID) == "function" then
+    for _, e in ipairs(ns.Lockboxes.LIST) do pcall(I.RequestLoadItemDataByID, e.itemID) end
+  end
+  ns.Print("debug lockbox: probing " .. #ns.Lockboxes.LIST .. " items...")
+  local after_ = type(rawget(_G, "C_Timer")) == "table" and rawget(_G, "C_Timer").After
+  if after_ then after_(1.5, probe) else probe() end
+end
+
 ns.commands.debug = function(rest)
   local sub = (tostring(rest or ""):match("^(%S*)") or ""):lower()
   if sub == "spike" then
@@ -393,8 +446,12 @@ ns.commands.debug = function(rest)
       ns.Print("debug spells (class services known):")
       for _, l in ipairs(out or {}) do ns.Print("  " .. l) end
     end
+  elseif sub == "skills" then
+    debugSkills()
+  elseif sub == "lockbox" then
+    debugLockbox()
   else
-    ns.Print("debug: spike | channel | hub | spells")
+    ns.Print("debug: spike | channel | hub | spells | skills | lockbox")
   end
 end
 
