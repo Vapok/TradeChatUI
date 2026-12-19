@@ -82,6 +82,45 @@ function SelfTest.RunBuffer()
   return #vis == 50 and hidden == 50
 end
 
+-- Relevance: canned scratch profile + scratch Store; never touches the live profile, toggles, or session store.
+function SelfTest.RunRelevance()
+  local R = ns.Relevance
+  if not (R and R.Score) then return false end
+  local profile = {
+    class = "WARRIOR", level = 60, professions = {}, spells = {}, bags = {},
+    bank = { items = {}, scannedAt = 0 },
+    watchlist = { { type = "item", itemID = 13468, name = "Black Lotus" } },
+  }
+  local text = "WTS " .. LOTUS .. " 50g"
+  local store = ns.Store.New({ fire = function() end })
+  local l = store:Upsert(ns.Parser.Classify(text), { sender = "Test Sender", text = text })
+  if not l then return false end
+  local on = R.Score(l, profile, { watchlist = true })
+  local off = R.Score(l, profile, { watchlist = false })
+  local none = R.Score(l, { class = "WARRIOR", level = 60, professions = {}, spells = {}, bags = {}, watchlist = {} },
+    { watchlist = true })
+  return #on.mightBuy >= 1 and #off.mightBuy == 0 and #none.mightBuy == 0 and #on.canHelp == 0
+end
+
+-- Advertiser: pure Step/Guards/ClampInterval only. Never calls Start/PostNow/Sender, so nothing is sent or mutated.
+function SelfTest.RunAdvertiser()
+  local A = ns.Advertiser
+  if not (A and A.Step and A.Guards and A.ClampInterval) then return false end
+  if A.ClampInterval(10) ~= 60 or A.ClampInterval(9999) ~= 600 or A.ClampInterval(180) ~= 180 then return false end
+  if A.Guards({ text = "", now = 100 }) ~= "EMPTY" then return false end
+  if A.Guards({ text = "WTS stuff", now = 100, lastOwnPostAt = 90 }) ~= "SPACING" then return false end
+  if A.Guards({ text = "WTS stuff", now = 100 }) ~= nil then return false end
+  local ctx = { text = "WTS stuff", now = 100, interval = 180 }
+  local st = A.Step(A.NewState(), "START", ctx)
+  if st.name ~= "READY" then return false end
+  local posting, effects = A.Step(st, "CLICK", ctx)
+  if posting.name ~= "POSTING" or not effects[1] or effects[1].kind ~= "SEND" then return false end
+  local posted = A.Step(posting, "POST_OK", ctx)
+  if posted.name ~= "POSTED" or posted.nextAt ~= 280 then return false end
+  local blocked = A.Step(A.NewState(), "START", { text = "", now = 100, interval = 180 })
+  return blocked.name == "BLOCKED" and blocked.reason == "EMPTY"
+end
+
 local function yn(v) return v and "yes" or "no" end
 
 -- Informational, non-failing probes.
@@ -117,12 +156,15 @@ end
 function SelfTest.Run()
   local pOK, pN, pT = SelfTest.RunParser()
   local ttl, dedup, buf = SelfTest.RunTTL(), SelfTest.RunDedup(), SelfTest.RunBuffer()
+  local okR, rel = pcall(SelfTest.RunRelevance)
+  local okA, adv = pcall(SelfTest.RunAdvertiser)
+  rel, adv = okR and rel or false, okA and adv or false
   local function word(b) return b and "PASS" or "FAIL" end
-  local line = ("TradeChatUI self-test: Parser %s (%d/%d) \194\183 TTL %s \194\183 Dedup %s \194\183 Buffer %s"):format(
-    word(pOK), pN, pT, word(ttl), word(dedup), word(buf))
+  local line = ("TradeChatUI self-test: Parser %s (%d/%d) \194\183 TTL %s \194\183 Dedup %s \194\183 Buffer %s \194\183 Relevance %s \194\183 Advertiser %s"):format(
+    word(pOK), pN, pT, word(ttl), word(dedup), word(buf), word(rel), word(adv))
   ns.Print(line)
   for _, p in ipairs(SelfTest.Probes()) do ns.Print("  " .. p) end
-  return pOK and ttl and dedup and buf, line
+  return pOK and ttl and dedup and buf and rel and adv, line
 end
 
 ns.commands.test = function() SelfTest.Run() end
