@@ -40,6 +40,23 @@ function Store.MakeKey(senderKey, parsed)
   return senderKey .. SEP .. parsed.primary .. SEP .. itemSig(parsed)
 end
 
+-- Pure listing helpers (AD-03 §3.4).
+function Store.IsRelevant(l)
+  local m = l and l.matches
+  return (m and ((m.canHelp and #m.canHelp > 0) or (m.mightBuy and #m.mightBuy > 0))) and true or false
+end
+
+function Store.FirstMatch(l)
+  local m = l and l.matches
+  if not m then return nil end
+  return (m.canHelp and m.canHelp[1]) or (m.mightBuy and m.mightBuy[1]) or nil
+end
+
+function Store.CategoryOf(l)
+  if not l or not l.parsed then return nil end
+  return l.parsed.category or (ns.Parser and ns.Parser.Category(l.parsed))
+end
+
 local Inst = {}
 Inst.__index = Inst
 
@@ -133,7 +150,7 @@ function Inst:Upsert(parsed, meta)
     text = meta.text or "",
     firstSeen = now, lastSeen = now, expiresAt = now + ttl, repeatCount = 1,
     matches = { canHelp = {}, mightBuy = {} },
-    seenCanHelp = false, seenMightBuy = false,
+    seen = false,
   }
   self:applyHidden(l)
   self.listings[key] = l
@@ -217,19 +234,35 @@ function Inst:ListSnoozed()
   return out
 end
 
--- Visible listings with an unseen canHelp or mightBuy match (TCUI-007 launcher badge source).
+-- Visible, relevant listings not yet seen (TCUI-007 launcher badge source; never non-matching rows).
 function Inst:CountUnseen()
   local n = 0
   for _, l in pairs(self.listings) do
+    if not l.hidden and Store.IsRelevant(l) and not l.seen then n = n + 1 end
+  end
+  return n
+end
+
+-- One pass, hidden excluded: { SELLING|BUYING|SERVICES = { all, relevant, unseen } } (AD-03 §3.4).
+function Inst:TabCounts()
+  local out = {
+    SELLING = { all = 0, relevant = 0, unseen = 0 },
+    BUYING = { all = 0, relevant = 0, unseen = 0 },
+    SERVICES = { all = 0, relevant = 0, unseen = 0 },
+  }
+  for _, l in pairs(self.listings) do
     if not l.hidden then
-      local m = l.matches
-      if m and ((m.canHelp and #m.canHelp > 0 and not l.seenCanHelp)
-             or (m.mightBuy and #m.mightBuy > 0 and not l.seenMightBuy)) then
-        n = n + 1
+      local c = out[Store.CategoryOf(l)]
+      if c then
+        c.all = c.all + 1
+        if Store.IsRelevant(l) then
+          c.relevant = c.relevant + 1
+          if not l.seen then c.unseen = c.unseen + 1 end
+        end
       end
     end
   end
-  return n
+  return out
 end
 
 -- Listings not hidden (snoozed excluded; dismissed listings are already removed). TCUI-011 BR-3.
@@ -241,14 +274,11 @@ function Inst:CountVisible()
   return n
 end
 
--- Distinct visible listings matching either personal tab (Can Help or Might Buy).
+-- Visible listings that are relevant (any match); total of per-tab relevant.
 function Inst:CountMatches()
   local n = 0
   for _, l in pairs(self.listings) do
-    if not l.hidden then
-      local m = l.matches
-      if m and ((m.canHelp and #m.canHelp > 0) or (m.mightBuy and #m.mightBuy > 0)) then n = n + 1 end
-    end
+    if not l.hidden and Store.IsRelevant(l) then n = n + 1 end
   end
   return n
 end
@@ -297,7 +327,7 @@ function Store.Session()
 end
 
 for _, name in ipairs({ "Upsert", "Get", "Count", "Iterate", "Sweep", "Rebase", "Dismiss", "Snooze", "Unsnooze",
-                        "ListSnoozed", "CountUnseen", "CountVisible", "CountMatches", "RescoreAll", "Clear", "StartSweep", "StopSweep" }) do
+                        "ListSnoozed", "CountUnseen", "TabCounts", "CountVisible", "CountMatches", "RescoreAll", "Clear", "StartSweep", "StopSweep" }) do
   Store[name] = function(...) local s = Store.Session(); return s[name](s, ...) end
 end
 

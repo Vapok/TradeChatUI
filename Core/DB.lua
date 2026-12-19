@@ -1,11 +1,11 @@
--- Core/DB.lua: SavedVariables (TradeChatUIDB) schema v2, defaults, clamps, migrations, accessors.
+-- Core/DB.lua: SavedVariables (TradeChatUIDB) schema v3, defaults, clamps, migrations, accessors.
 -- PURE apart from reading/writing the TradeChatUIDB SavedVariable handed to DB.Init.
 local addonName, ns = ...
 
 local DB = {}
 ns.DB = DB
 
-DB.SCHEMA_VERSION = 2
+DB.SCHEMA_VERSION = 3
 
 local function copy(v)
   if type(v) ~= "table" then return v end
@@ -28,7 +28,8 @@ local function newGlobalDefaults()
     },
     tradeChat = { bufferSize = 300, filter = "TRADE_ONLY", unreadDot = false },
     adDefaults = { interval = 180, spacingEnabled = false, spacingLines = 3 },
-    window = { x = nil, y = nil, w = 1000, h = 600, tab = "CAN_HELP" },
+    window = { x = nil, y = nil, w = 1000, h = 600, tab = "SELLING" },
+    feedFilter = { SELLING = "ALL", BUYING = "ALL", SERVICES = "ALL" },
     launcher = { showBadge = true, playSound = false },
     senderMode = "DIRECT",
     firstRunDone = false,
@@ -93,7 +94,8 @@ end
 
 local FILTERS = { TRADE_ONLY = true, ALL = true }
 local SENDER_MODES = { DIRECT = true, FALLBACK = true }
-local TABS = { CAN_HELP = true, MIGHT_BUY = true, ADVERTISE = true, TRADE_CHAT = true }
+local TABS = { SELLING = true, BUYING = true, SERVICES = true, TRADE_CHAT = true, ADVERTISE = true }
+local FEED_FILTERS = { ALL = true, RELEVANT = true }
 
 -- Validators keyed by dotted path under `global`. fn(value, default) -> sanitized value.
 local VALIDATORS = {
@@ -116,6 +118,9 @@ local VALIDATORS = {
   ["window.w"] = function(v, d) return toNum(v, d, 400, 4000, true) end,
   ["window.h"] = function(v, d) return toNum(v, d, 300, 4000, true) end,
   ["window.tab"] = function(v, d) return toEnum(v, TABS, d) end,
+  ["feedFilter.SELLING"] = function(v, d) return toEnum(v, FEED_FILTERS, d) end,
+  ["feedFilter.BUYING"] = function(v, d) return toEnum(v, FEED_FILTERS, d) end,
+  ["feedFilter.SERVICES"] = function(v, d) return toEnum(v, FEED_FILTERS, d) end,
   ["launcher.showBadge"] = toBool,
   ["launcher.playSound"] = toBool,
   ["senderMode"] = function(v, d) return toEnum(v, SENDER_MODES, d) end,
@@ -189,6 +194,16 @@ DB.MIGRATIONS = {
     if type(db.global) ~= "table" then db.global = {} end
     db.global.suppressNativeTrade = true
     -- lastSeenChangelogVersion intentionally untouched: mergeSanitize fills "" so an upgrade shows the Change Log.
+  end,
+  -- v2 -> v3 (TCUI-013, AD-03 §3.8): tabs become Selling/Buying/Services; feedFilter filled by mergeSanitize.
+  [3] = function(db)
+    if type(db.global) ~= "table" then db.global = {} end
+    local g = db.global
+    if type(g.window) == "table" then
+      if g.window.tab == "CAN_HELP" then g.window.tab = "SERVICES"
+      elseif g.window.tab == "MIGHT_BUY" then g.window.tab = "SELLING" end
+    end
+    g.feedFilter = nil
   end,
 }
 DB.migrations = DB.MIGRATIONS
