@@ -18,6 +18,10 @@ The feed watches Trade and shows you two kinds of lines:
 - **I Can Help** lists people asking for something you can make, have in your bags, or can provide with your class services.
 - **I Might Buy** lists sale posts that match what you need, including items on your Watchlist.
 
+Lines are matched against the recipes you know, your class services, what is in your bags, and your Watchlist. The ones that fit you stay at the top.
+
+Lockboxes and junkboxes get special handling. If a request is for a box above your current Lockpicking skill, it is left out of I Can Help. Boxes you can open show the skill they need. This works for plain-text messages and for linked items.
+
 Listings disappear a few minutes after the last time they were posted. The default is 5 minutes, and you can change it in Options. If someone posts the same thing over and over, you see one row instead of a pile of duplicates.
 
 Each row has three buttons:
@@ -26,7 +30,7 @@ Each row has three buttons:
 - **Snooze** hides posts from that sender for a while. Use the **Snoozed senders** button at the top to see who is snoozed and to unsnooze anyone early.
 - **Dismiss** removes that one listing.
 
-Use the search box at the top to filter the feed by item, sender, or reason.
+Use the search box at the top to filter the feed by item, sender, or reason. If the feed has nothing to show yet, the **Browse Trade Chat** button takes you to the Trade Chat tab.
 
 ### Trade Chat tab
 
@@ -37,7 +41,11 @@ The Trade Chat tab is a quiet place to read Trade and type your own messages.
 - Shift-click an item or spell to link it into your message.
 - The counter under the box shows how many characters you have used. Trade messages are limited to 255 characters.
 - Press the Up and Down arrows to recall messages you sent earlier.
-- In Options you can hide Trade lines from your regular chat windows, and you can turn on an unread dot on the tab. The unread dot is off by default.
+- You can turn on an unread dot on the tab in Options. The unread dot is off by default.
+
+### Hiding Trade from your chat windows
+
+Trade is hidden from your default chat windows by default, so it stays out of your regular chat tabs. To see Trade in those windows again, open Options and untick **Hide Trade lines in default chat windows**.
 
 ### Advertiser
 
@@ -48,6 +56,15 @@ The Advertise tab helps you post ads for your items and services.
 3. Press **Post Ad** each time you want to post. The game needs a real click or key press for every post, so the addon does not post for you on a timer.
 
 The Post Ad button pulses when an ad is ready to go. Built-in guardrails limit how often ads can go out, so the addon will tell you when it needs to wait.
+
+### Skill level in your ads
+
+If you advertise a profession service, you can have the ad show your current skill automatically. Type any of these into your ad text:
+
+- `%sl%` or `%skill_level%` is replaced with your live skill in the profession named in the ad, such as `Lockpicking (%sl%)`.
+- `%lockpicking%` works the same way for lockpicking ads.
+
+The number is read at the moment you post, so when you rank up you do not need to edit the ad. If TradeChatUI does not know your skill yet, the token is left out of the message and you see a warning.
 
 **Tip for professions:** open each profession window once so TradeChatUI can learn your recipes. After that, recipes you know show up in the Advertiser and in the feed.
 
@@ -61,6 +78,10 @@ Open the settings from the gear icon in the TradeChatUI window, or from `/tcui o
 
 Your **Watchlist** is saved per character. Add an item by Shift-clicking it into the Watchlist box, or with `/tcui watch <item or link>`. You can rename an entry right in the list.
 
+### Change Log
+
+The Change Log lists what changed in each version. Click the scroll icon in the TradeChatUI window header to open it at any time. It also opens once by itself after each update, and the version number is shown at the top. Press Escape to close it, and press Escape again to close the main window.
+
 ## Commands
 
 | Command | What it does |
@@ -69,7 +90,6 @@ Your **Watchlist** is saved per character. Add an item by Shift-clicking it into
 | `/tcui options` | Open the TradeChatUI settings. |
 | `/tcui ad` | Open the Advertise tab. |
 | `/tcui watch <item or link>` | Add an item to your Watchlist. |
-| `/tcui test` | Run a quick self-test to confirm the addon is working. |
 | `/tcui help` | List the commands in the game. |
 
 ## Key Bindings
@@ -81,7 +101,7 @@ Set these in the game's Key Bindings menu under the **TRADECHATUI** section:
 
 ## Resetting settings
 
-The **Reset to Defaults** button in Options puts every account-wide setting back to its starting value and shows the one-time tips again. It does not clear per-character data such as your Watchlist or your saved ad templates.
+The **Reset to Defaults** button in Options puts every account-wide setting back to its starting value. It also shows the one-time tips again, including the city launcher tip. It does not clear per-character data such as your Watchlist or your saved ad templates.
 
 ## Release history
 

@@ -1,4 +1,4 @@
--- Data/Changelog.lua: in-game Change Log content (TCUI-009). Single source of truth; doc-editor edits this every release.
+-- Data/Changelog.lua: in-game Change Log content. Single source of truth; doc-editor edits this every release.
 -- Pure data, no WoW calls. entries[1] is the NEWEST and its version MUST equal the .toc "## Version".
 -- kind is one of New | Changed | Fixed | Removed. Player language, no ticket IDs, ASCII plus only "—" and "·".
 local addonName, ns = ...
@@ -7,12 +7,17 @@ ns.ChangelogData = {
   caption = "Maintained by Vapok",
   entries = {
     { version = "0.1.0", notes = {
-      { kind = "New", text = "Your Trade feed: Trade chat sorted into I Can Help and I Might Buy, matched to your professions, class services, bag items and watchlist." },
-      { kind = "New", text = "Trade Chat tab: a calm, live view of the Trade channel with a compose bar, so you can read and post without the spam in your regular chat windows." },
-      { kind = "New", text = "Advertise tab: build your Trade ads from bag items, recipes, services and saved templates, then send them with one click." },
-      { kind = "New", text = "A TradeChatUI button next to your chat window, shown in cities, opens and hides the window." },
-      { kind = "New", text = "Hide Trade in chat windows is on by default, so Trade stays out of your regular chat tabs. Untick it at the bottom of the window to bring it back." },
-      { kind = "New", text = "This Change Log. Click the scroll icon in the window header any time to read it again." },
+      { kind = "New", text = "Your Trade feed: Trade lines sorted into I Can Help (people asking for something you can make or provide) and I Might Buy (sale posts for things you want)." },
+      { kind = "New", text = "Profession and service matching: requests are checked against your known recipes, class services, bag items and Watchlist, so the lines that fit you float to the top." },
+      { kind = "New", text = "Lockbox and junkbox filtering: boxes above your Lockpicking skill are left out of I Can Help, and the skill needed is shown on the boxes you can open. Works with plain text and linked items." },
+      { kind = "New", text = "Trade Chat tab: a calm, live view of the Trade channel with a Trade Only / All switch, a compose bar, and a Jump to latest button when you scroll up." },
+      { kind = "New", text = "Trade is hidden from your default chat windows by default. Untick Hide Trade lines in default chat windows in Options to bring it back." },
+      { kind = "New", text = "Advertise tab: build Trade ads from bag items, known recipes, class services and saved templates, then post them with one click on a repeat timer." },
+      { kind = "New", text = "Skill level tokens: %sl%, %skill_level% and %lockpicking% in an ad are swapped for your live skill in that profession when you post, so a rank-up needs no edit." },
+      { kind = "New", text = "The Post Ad button pulses when an ad is ready. Every post needs a real click or key press, so the addon never posts on its own." },
+      { kind = "New", text = "City launcher: a TradeChatUI button next to your chat window appears in major cities, with a count of new matches and a one-time tip on your first visit." },
+      { kind = "New", text = "Options and Watchlist: a TradeChatUI page in the Settings menu. Your Watchlist is saved per character, and you can rename entries right in the list." },
+      { kind = "New", text = "Change Log window: the scroll icon in the window header opens this log any time. It also opens once after each update." },
     } },
   },
 }
