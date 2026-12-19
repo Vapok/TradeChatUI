@@ -23,7 +23,7 @@ local function newGlobalDefaults()
     whisperTemplate = "Hi! Saw your post in Trade — still available?",
     snoozeMinutes = 30,
     relevance = {
-      knownRecipes = true, classServices = true, bagItems = true,
+      knownRecipes = true, classServices = true, bagItems = true, professionServices = true,
       watchlist = true, unlearnedRecipes = true, professionMats = true, classItems = false,
     },
     tradeChat = { bufferSize = 300, filter = "TRADE_ONLY", unreadDot = false },
@@ -122,7 +122,7 @@ local VALIDATORS = {
   ["firstRunDone"] = toBool,
   ["launcherTipDone"] = toBool,
 }
-for _, k in ipairs({ "knownRecipes", "classServices", "bagItems", "watchlist",
+for _, k in ipairs({ "knownRecipes", "classServices", "bagItems", "professionServices", "watchlist",
                      "unlearnedRecipes", "professionMats", "classItems" }) do
   VALIDATORS["relevance." .. k] = toBool
 end

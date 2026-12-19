@@ -179,14 +179,17 @@ local function updateStats()
   local st = ns.Capture and ns.Capture.stats or {}
   local seen, dropped = st.seen or 0, st.dropped or 0
   local pct = seen > 0 and math.floor(dropped / seen * 100 + 0.5) or 0
-  local live = 0
-  if ns.Store and ns.Store.Count then
-    local ok, n = pcall(ns.Store.Count)
-    if ok and type(n) == "number" then live = n end
+  local captured, matches = 0, 0
+  if ns.Store and ns.Store.CountVisible then
+    local ok, n = pcall(ns.Store.CountVisible)
+    if ok and type(n) == "number" then captured = n end
+    ok, n = pcall(ns.Store.CountMatches)
+    if ok and type(n) == "number" then matches = n end
   end
   f.Footer.Seen.Value:SetText(tostring(seen))
   f.Footer.Dropped.Value:SetText(W.Colorize("gold", string.format("%d (%d%%)", dropped, pct)))
-  f.Footer.Live.Value:SetText(tostring(live))
+  f.Footer.Captured.Value:SetText(tostring(captured))
+  f.Footer.Matches.Value:SetText(W.Colorize(matches > 0 and "positive" or "warning", tostring(matches)))
 end
 
 local function applyAdStrip()
@@ -285,13 +288,16 @@ local function buildFooter(f)
     "Trade channel lines captured this session.")
   ft.Dropped = statCell(ft, "CHATTER DROPPED", ft.Seen, 6, 120,
     "Conversation lines kept out of the listing feed (they remain in the Trade Chat tab).")
-  ft.Live = statCell(ft, "LIVE LISTINGS", ft.Dropped, 6, 100,
-    "Listings currently held in the feed. They expire after the listing lifetime.")
+  ft.Captured = statCell(ft, "CAPTURED (ALL)", ft.Dropped, 6, 110,
+    "Trade listings seen from all players within the listing lifetime (snoozed senders excluded). Click to open Trade Chat.")
+  ft.Captured:SetScript("OnMouseUp", function() MW.SelectTab("TRADE_CHAT") end)
+  ft.Matches = statCell(ft, "YOUR MATCHES", ft.Captured, 6, 100,
+    "Captured listings that match you: services you can offer (professions, class spells, recipes, bag items) or things on your watchlist. These fill the I Can Help and I Might Buy tabs.")
 
   ft.Suppress = W.Checkbox(ft, "Hide Trade in chat windows", function(on)
     ns.DB.Set("suppressNativeTrade", on)
   end)
-  ft.Suppress:SetPoint("LEFT", ft.Live, "RIGHT", 20, 0)
+  ft.Suppress:SetPoint("LEFT", ft.Matches, "RIGHT", 20, 0)
   W.AttachTooltip(ft.Suppress, "Hide Trade in chat windows",
     "Trade lines are hidden in default chat frames. TradeChatUI still captures everything. Untick to restore.")
 

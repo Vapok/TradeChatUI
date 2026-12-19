@@ -121,6 +121,10 @@ local function buildEmpty(page)
   e.Body:SetWordWrap(true)
   e.Button = W.Button(e, "", "primary", 150, 26)
   e.Button:SetPoint("TOP", e.Body, "BOTTOM", 0, -14)
+  e.Button2 = W.Button(e, "Open Watchlist...", "normal", 150, 26)
+  e.Button2:SetPoint("LEFT", e.Button, "RIGHT", 8, 0)
+  e.Button2.action = "watchlist"
+  e.Button2:Hide()
   e:Hide()
   page.Empty = e
 end
@@ -133,6 +137,12 @@ local function showEmpty(page, totalOnPage, filteredCount)
   local e, key = page.Empty, page.key
   if filteredCount > 0 then e:Hide() return end
   e.Button:Hide()
+  e.Button2:Hide()
+  local captured = 0
+  if ns.Store and ns.Store.CountVisible then
+    local ok, n = pcall(ns.Store.CountVisible)
+    if ok and type(n) == "number" then captured = n end
+  end
   if totalOnPage > 0 then   -- listings exist but the search filters them all out (SC-3)
     e.Icon:SetTexture(W.TEX.search)
     e.Icon:SetVertexColor(C.textMuted[1], C.textMuted[2], C.textMuted[3], 1)
@@ -147,6 +157,27 @@ local function showEmpty(page, totalOnPage, filteredCount)
     e.Title:SetText("Trade channel not joined")
     e.Body:SetText("Trade chat only works in capital cities / trade hubs.\n"
       .. "Listings already captured stay visible until they expire.")
+  elseif captured > 0 and (key == "CAN_HELP" or key == "MIGHT_BUY") then
+    -- Listings were captured but none fit this character (TCUI-011 AC-1)
+    e.Icon:SetTexture(ICON_NOTE)
+    e.Icon:SetVertexColor(1, 1, 1, 1)
+    e.Title:SetText("No Trade listings match you yet")
+    local lines = {
+      string.format("%d listings captured from Trade \226\128\148 none fit your professions, class services, bag items or watchlist right now.", captured),
+    }
+    local profs = ns.C().professions
+    if unscannedProfessions() or type(profs) ~= "table" or next(profs) == nil then
+      lines[#lines + 1] = W.Colorize("warning", "Open your profession windows once") .. " so TradeChatUI can learn your recipes."
+    end
+    local wl = ns.C().watchlist
+    if type(wl) ~= "table" or #wl == 0 then
+      lines[#lines + 1] = W.Colorize("warning", "Your watchlist is empty") .. " \226\128\148 add words or items to be alerted."
+    end
+    e.Body:SetText(table.concat(lines, "\n"))
+    e.Button:SetText("Browse Trade Chat")
+    e.Button.action = "tradechat"
+    e.Button:Show()
+    e.Button2:Show()
   elseif key == "MIGHT_BUY" then
     e.Icon:SetTexture(ICON_NOTE)
     e.Icon:SetVertexColor(1, 1, 1, 1)
@@ -445,8 +476,11 @@ local function buildPage(container, key)
   page.NewPill:SetScript("OnClick", function() FeedPage.Sync(page, "flush") end)
 
   buildEmpty(page)
+  page.Empty.Button2:SetScript("OnClick", function() openWatchlist() end)
   page.Empty.Button:SetScript("OnClick", function(self)
     if self.action == "clear" then page.Search:SetText(""); page.Search:ClearFocus()
+    elseif self.action == "tradechat" then
+      if ns.MainWindow and ns.MainWindow.SelectTab then ns.MainWindow.SelectTab("TRADE_CHAT") end
     elseif self.action == "watchlist" then openWatchlist() end
   end)
   buildPopover(page)
