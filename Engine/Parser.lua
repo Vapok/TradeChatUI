@@ -106,13 +106,52 @@ function Parser.Classify(text)
   end
   if lfPos then pos.LF = lfPos end
 
-  -- Group-finder blocklist: chatter unless a WTS/WTB token is present.
-  if not pos.WTS and not pos.WTB then
-    local group = hasPhrase(work, K.GROUP_WORDS)
-      or firstPattern(work, K.GROUP_PATTERNS) ~= nil
-      or hasPhrase(work, K.DUNGEONS)
-    if group then pos.LF = nil end
+  local group = hasPhrase(work, K.GROUP_WORDS)
+    or firstPattern(work, K.GROUP_PATTERNS) ~= nil
+    or hasPhrase(work, K.DUNGEONS)
+
+  -- Professions (service professions only) + craft links (TCUI-011, AD-02 §8.3).
+  local professions, craftLinks = {}, {}
+  local aliases, service = K.PROFESSION_ALIASES or {}, K.SERVICE_PROFESSIONS or {}
+  local words = K.PROFESSION_WORDS or {}
+  for i = 1, #words do
+    local canon = aliases[words[i]]
+    if canon and service[canon] and not professions[canon] and work:find(phrasePattern(words[i])) then
+      professions[canon] = true
+    end
   end
+  local firstCraft
+  for i = 1, #links do
+    local l = links[i]
+    if l.kind ~= "item" and type(l.name) == "string" then
+      local prof, recipe = l.name:match("^%s*([^:]-)%s*:%s*(.-)%s*$")
+      if not prof then prof, recipe = l.name:match("^%s*(.-)%s*$"), nil end
+      local canon = aliases[(prof or ""):lower()]
+      if canon and service[canon] then
+        professions[canon] = true
+        craftLinks[#craftLinks + 1] = {
+          profession = canon, recipe = (recipe ~= "" and recipe) or nil, id = l.id, kind = l.kind,
+        }
+        if not firstCraft then firstCraft = work:find("[" .. l.name:lower() .. "]", 1, true) or 1 end
+      end
+    end
+  end
+
+  local isService
+  -- Offer: crafter advert (LFW) with a profession or craft link -> WTS service.
+  local op = firstPhrase(work, K.OFFER_TRIGGERS or {})
+  if op and (next(professions) or #craftLinks > 0) then
+    pos.WTS = math.min(pos.WTS or op, op)
+    isService = true
+  end
+  -- Bare craft link with no other intent -> implicit WTS service (never group noise).
+  if not next(pos) and #craftLinks > 0 and not group then
+    pos.WTS = firstCraft or 1
+    isService = true
+  end
+
+  -- Group-finder blocklist: chatter unless a WTS/WTB token is present.
+  if not pos.WTS and not pos.WTB and group then pos.LF = nil end
 
   local intents, primary, best = {}, "CHATTER", nil
   for intent, p in pairs(pos) do
@@ -146,6 +185,9 @@ function Parser.Classify(text)
     qty = qty,
     plain = plain,
     hasLink = hasLink,
+    professions = professions,
+    craftLinks = craftLinks,
+    service = isService,
     isTrade = primary ~= "CHATTER",           -- stored as a listing
     rawTag = (primary ~= "CHATTER" or hasLink) and "trade" or "chatter",   -- RawBuffer tag (001 BR-8)
   }

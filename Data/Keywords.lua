@@ -15,12 +15,17 @@ Keywords.WTB = { "wtb", "buying", "buy" }
 Keywords.LF_ITEM_TRIGGERS = { "lf", "looking for" }
 
 -- LF (service): a trigger followed by a service noun within LF_WINDOW words.
-Keywords.LF_TRIGGERS = { "lf", "looking for", "lfw", "need", "anyone" }
+-- "lfw" is NOT a request: it is a crafter advert (see OFFER_TRIGGERS, TCUI-011).
+Keywords.LF_TRIGGERS = { "lf", "looking for", "need", "anyone" }
+-- Crafter-offering-work phrases: with a profession/craft link on the line they classify as WTS (service offer).
+Keywords.OFFER_TRIGGERS = { "lfw", "lf work", "looking for work" }
 Keywords.LF_WINDOW = 4
 Keywords.LF_NOUNS = {
-  "enchanter", "enchanters", "ench", "chanter",
-  "alch", "alchemist", "bs", "blacksmith", "tailor", "lw", "leatherworker",
+  "enchanter", "enchanters", "ench", "chanter", "enchant", "enchants", "enchanting",
+  "alch", "alchemist", "bs", "blacksmith", "blacksmithing", "tailor", "lw", "leatherworker",
   "engi", "engineer", "crafter", "crafters",
+  "weaponsmith", "armorsmith", "smith", "alchemy", "transmute", "xmute", "tailoring",
+  "leatherworking", "engineering", "rogue", "lockpicking", "lock box", "junkbox", "open box",
   "port", "portal", "summon", "summons", "lockpick", "lockbox",
   "water", "food", "healthstone",
   "can make", "can craft", "who can",
@@ -58,4 +63,24 @@ Keywords.PROFESSION_ALIASES = {
   cook = "Cooking", cooking = "Cooking",
   fa = "First Aid", ["first aid"] = "First Aid",
   fishing = "Fishing",
+  -- TCUI-011 additions (plurals, smith variants, transmute/engy shorthand)
+  enchants = "Enchanting", enchanters = "Enchanting",
+  weaponsmith = "Blacksmithing", weaponsmithing = "Blacksmithing", armorsmith = "Blacksmithing",
+  armorsmithing = "Blacksmithing", smith = "Blacksmithing", blacksmiths = "Blacksmithing",
+  transmute = "Alchemy", transmutes = "Alchemy", xmute = "Alchemy", alchemists = "Alchemy",
+  tailors = "Tailoring", leatherworkers = "Leatherworking", engineers = "Engineering", engy = "Engineering",
 }
+
+-- Crafting/service professions eligible for request matching + LFW (gathering/secondary excluded: conservative).
+Keywords.SERVICE_PROFESSIONS = {
+  Alchemy = true, Blacksmithing = true, Enchanting = true, Engineering = true,
+  Leatherworking = true, Tailoring = true,
+}
+
+-- Alias words sorted longest first (built once at load).
+Keywords.PROFESSION_WORDS = {}
+for word in pairs(Keywords.PROFESSION_ALIASES) do Keywords.PROFESSION_WORDS[#Keywords.PROFESSION_WORDS + 1] = word end
+table.sort(Keywords.PROFESSION_WORDS, function(a, b)
+  if #a ~= #b then return #a > #b end
+  return a < b
+end)
