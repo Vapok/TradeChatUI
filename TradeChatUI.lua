@@ -200,5 +200,135 @@ BINDING_NAME_TCUI_POST_AD = "Post Ad"
 -- The binding body runs on the key press, which is the hardware event the advertiser will need.
 ns.commands.postad = ns.commands.postad or function() end
 
+----------------------------------------------------------------------
+-- Dev-only: /tcui debug spike | channel   (NOT listed in help). AD-01 §9 Feasibility Spike S-1.
+-- The spike never sends to Trade; it posts to the private custom channel "tcuispike" (/join tcuispike first),
+-- through the exact production Sender path, and records echo / ADDON_ACTION_* / error text.
+----------------------------------------------------------------------
+local SPIKE_CHANNEL = "tcuispike"
+local spike
+
+local function spikeIndex()
+  local getName = rawget(_G, "GetChannelName")
+  local id = getName and getName(SPIKE_CHANNEL)
+  if type(id) == "number" and id > 0 then return id end
+  return nil
+end
+
+local function spikeLog(msg)
+  if not spike then return end
+  local lines = spike.lines
+  lines[#lines + 1] = date("%H:%M:%S", time()) .. " " .. msg
+  while #lines > 9 do table.remove(lines, 1) end
+  spike.Log:SetText(table.concat(lines, "\n"))
+end
+
+local function spikeSend(label)
+  local idx = spikeIndex()
+  if not idx then
+    spikeLog("Not joined: type /join " .. SPIKE_CHANNEL .. " first")
+    return
+  end
+  local ok, code = ns.Sender.Send("TCUI S-1 " .. label .. " " .. date("%H:%M:%S", time()), "spike",
+    { index = idx, skipChannel = true })
+  spikeLog(label .. " -> Send returned " .. tostring(ok) .. " / " .. tostring(code) .. " (channel #" .. idx .. ")")
+end
+
+local function buildSpike()
+  local W = ns.W
+  local f = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+  f:SetSize(380, 250)
+  f:SetPoint("CENTER", UIParent, "CENTER", 0, 120)
+  f:SetFrameStrata("DIALOG")
+  f:SetMovable(true)
+  f:EnableMouse(true)
+  f:RegisterForDrag("LeftButton")
+  f:SetScript("OnDragStart", f.StartMoving)
+  f:SetScript("OnDragStop", f.StopMovingOrSizing)
+  if W and W.Paint then W.Paint(f, "bg1", "trim") end
+  f.lines = {}
+  local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  title:SetPoint("TOPLEFT", f, "TOPLEFT", 10, -10)
+  title:SetText("TradeChatUI spike S-1 (dev)")
+
+  local function button(text, y, onClick)
+    local b = W.Button(f, text, "normal", 170, 24)
+    b:SetPoint("TOPLEFT", f, "TOPLEFT", 10, y)
+    b:SetScript("OnClick", onClick)
+    return b
+  end
+  button("Click-send to tcuispike", -34, function() spikeSend("S-1a click") end)
+  button("Arm timer-send", -62, function()
+    spikeLog("S-1b armed: sending in 2 s WITHOUT a hardware event")
+    C_Timer.After(2, function() spikeSend("S-1b timer") end)
+  end)
+  local close = W.Button(f, "Close", "normal", 70, 24)
+  close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -34)
+  close:SetScript("OnClick", function() f:Hide() end)
+
+  f.Log = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  f.Log:SetPoint("TOPLEFT", f, "TOPLEFT", 10, -96)
+  f.Log:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -10, 10)
+  f.Log:SetJustifyH("LEFT")
+  f.Log:SetJustifyV("TOP")
+
+  for _, ev in ipairs({ "CHAT_MSG_CHANNEL", "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN", "UI_ERROR_MESSAGE", "CHAT_MSG_SYSTEM" }) do
+    pcall(f.RegisterEvent, f, ev)
+  end
+  f:SetScript("OnEvent", function(_, event, ...)
+    if event == "CHAT_MSG_CHANNEL" then
+      local text, playerName, _, _, _, _, _, channelIndex, baseName, _, _, guid = ...
+      if ns.AnySecret(text, playerName, guid) then return end
+      if type(baseName) == "string" and baseName:lower():find(SPIKE_CHANNEL, 1, true)
+         and ns.Capture.IsOwn(guid, ns.Names.Normalize(playerName)) then
+        spikeLog("ECHO seen on #" .. tostring(channelIndex))
+        ns.Sender.OnOwnEcho(text)
+      end
+    elseif event == "UI_ERROR_MESSAGE" or event == "CHAT_MSG_SYSTEM" then
+      local msg = select(event == "UI_ERROR_MESSAGE" and 2 or 1, ...)
+      if not ns.IsSecret(msg) and type(msg) == "string" then spikeLog(event .. ": " .. msg) end
+    else
+      spikeLog(event .. " arg1=" .. tostring((...)))
+    end
+  end)
+  ns.Bus:Register("TCUI_SEND_RESULT", f, function(origin, ok, reason)
+    if origin == "spike" then spikeLog("TCUI_SEND_RESULT ok=" .. tostring(ok) .. " reason=" .. tostring(reason)) end
+  end)
+  return f
+end
+
+local function debugChannel()
+  local ch = ns.Channel
+  local idx, reason, name = ch.State()
+  ns.Print("debug channel: tradeIndex=" .. tostring(idx) .. " name=" .. tostring(name) .. " reason=" .. tostring(reason)
+    .. " constZoneChannelID=" .. tostring(ch.TRADE_ZONE_CHANNEL_ID))
+  local getName = rawget(_G, "GetChannelName")
+  local ci = rawget(_G, "C_ChatInfo")
+  for i = 1, (rawget(_G, "MAX_WOW_CHAT_CHANNELS") or 20) do
+    local ok, id, cname = pcall(getName, i)
+    if ok and type(id) == "number" and id > 0 then
+      local info = ci and ci.GetChannelInfoFromIdentifier and select(2, pcall(ci.GetChannelInfoFromIdentifier, cname))
+      ns.Print(("  slot %d: id=%s name=%s zoneChannelID=%s isTrade=%s"):format(i, tostring(id), tostring(cname),
+        tostring(type(info) == "table" and info.zoneChannelID or nil), tostring(ch.IsTrade(type(info) == "table" and info.zoneChannelID or nil, cname))))
+    end
+  end
+  local can, why = ch.CanSend()
+  ns.Print("  CanSend=" .. tostring(can) .. " reason=" .. tostring(why) .. " senderMode=" .. tostring(ns.Sender.GetMode())
+    .. " tradeLinesSeen=" .. tostring(ns.Capture.stats.seen))
+end
+
+ns.commands.debug = function(rest)
+  local sub = (tostring(rest or ""):match("^(%S*)") or ""):lower()
+  if sub == "spike" then
+    spike = spike or buildSpike()
+    spike:Show()
+    spikeLog("/join " .. SPIKE_CHANNEL .. " then click. Echo + ADDON_ACTION_* are logged here.")
+  elseif sub == "channel" then
+    debugChannel()
+  else
+    ns.Print("debug: spike | channel")
+  end
+end
+
 SLASH_TRADECHATUI1 = "/tcui"
 SlashCmdList.TRADECHATUI = function(msg) ns.Dispatch(msg) end

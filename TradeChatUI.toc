@@ -16,6 +16,7 @@ Engine\Parser.lua
 Engine\Store.lua
 Engine\RawBuffer.lua
 Engine\Channel.lua
+Engine\Sender.lua
 Engine\Capture.lua
 Profile\Relevance.lua
 Profile\Scanner.lua
@@ -23,4 +24,5 @@ UI\Widgets.lua
 UI\MainWindow.lua
 UI\FeedRow.lua
 UI\FeedPage.lua
+UI\TradeChatPage.lua
 Core\SelfTest.lua
