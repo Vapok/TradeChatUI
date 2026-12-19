@@ -46,6 +46,22 @@ Keywords.DUNGEONS = {
   "mc", "molten core", "bwl", "onyxia", "ony", "zg", "aq20", "aq40", "naxx", "naxxramas",
 }
 
+-- TCUI-013 (AD-03 §3.1): service routing words. Matched frontier-bounded on the work text WITH ITEM LINKS REMOVED
+-- (so [Formula: Enchant Chest], [Thorium Lockbox] never count). Two-letter abbreviations (bs, lw) and bare
+-- "craft/crafting" are deliberately excluded (conservative: "WTS crafting mats").
+Keywords.SERVICE_ROUTE = {
+  -- crafter nouns
+  "enchanter", "enchanters", "ench", "chanter", "alchemist", "alchemists", "blacksmith", "blacksmiths",
+  "weaponsmith", "armorsmith", "tailor", "tailors", "leatherworker", "leatherworkers", "engineer", "engineers",
+  "crafter", "crafters",
+  -- service verbs
+  "enchant", "enchants", "can make", "can craft", "transmute", "transmutes", "xmute",
+  -- class services
+  "port", "ports", "portal", "portals", "summon", "summons", "lockpick", "lockpicking", "lockbox", "lockboxes",
+  "lock box", "junkbox", "junkboxes", "open box", "pick lock", "unlock",
+  "mage water", "mage food", "conjured water", "conjured food", "healthstone", "healthstones",
+}
+
 -- Recipe item-name prefixes (profession recipe items).
 Keywords.RECIPE_PREFIXES = { "recipe:", "pattern:", "plans:", "formula:", "schematic:", "manual:", "design:" }
 

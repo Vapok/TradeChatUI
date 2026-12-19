@@ -60,6 +60,15 @@ local function emptyResult(plain)
   }
 end
 
+-- TCUI-013 (AD-03 §3.1): tab routing. Pure, deterministic, never errors. Precedence SERVICES > BUYING > SELLING.
+function Parser.Category(p)
+  if type(p) ~= "table" or not p.primary or p.primary == "CHATTER" then return nil end
+  local it = p.intents or {}
+  if p.service or it.LF or p.serviceWord or (p.craftLinks and #p.craftLinks > 0) then return "SERVICES" end
+  if p.primary == "WTB" then return "BUYING" end
+  return "SELLING"
+end
+
 function Parser.Classify(text)
   if type(text) ~= "string" or (ns.IsSecret and ns.IsSecret(text)) then return emptyResult("") end
   local K = ns.Keywords
@@ -138,11 +147,13 @@ function Parser.Classify(text)
   end
 
   local isService
+  local offer
   -- Offer: crafter advert (LFW) with a profession or craft link -> WTS service.
   local op = firstPhrase(work, K.OFFER_TRIGGERS or {})
   if op and (next(professions) or #craftLinks > 0) then
     pos.WTS = math.min(pos.WTS or op, op)
     isService = true
+    offer = true
   end
   -- Bare craft link with no other intent -> implicit WTS service (never group noise).
   if not next(pos) and #craftLinks > 0 and not group then
@@ -175,8 +186,19 @@ function Parser.Classify(text)
   end
   table.sort(ids)
 
+  -- TCUI-013: first service-route word on the link-stripped text.
+  local serviceWord
+  do
+    local bare = work:gsub(OPEN .. "[^" .. CLOSE .. "]*" .. CLOSE, " ")
+    local bestS
+    for i = 1, #K.SERVICE_ROUTE do
+      local ss = bare:find(phrasePattern(K.SERVICE_ROUTE[i]))
+      if ss and (not bestS or ss < bestS) then bestS, serviceWord = ss, K.SERVICE_ROUTE[i] end
+    end
+  end
+
   local hasLink = #links > 0
-  return {
+  local result = {
     primary = primary,
     primaryIntent = primary,
     intents = intents,
@@ -190,5 +212,10 @@ function Parser.Classify(text)
     service = isService,
     isTrade = primary ~= "CHATTER",           -- stored as a listing
     rawTag = (primary ~= "CHATTER" or hasLink) and "trade" or "chatter",   -- RawBuffer tag (001 BR-8)
+    offer = offer,
+    serviceWord = serviceWord,
   }
+  result.category = Parser.Category(result)
+  result.badge = (primary ~= "CHATTER") and (offer and "LFW" or primary) or nil
+  return result
 end
