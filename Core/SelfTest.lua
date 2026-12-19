@@ -153,6 +153,25 @@ function SelfTest.RunHub()
     and T(false, false, false) == false and T(nil, nil, nil) == false
 end
 
+-- TCUI-009: Change Log data shape + version matches the .toc (when metadata is readable).
+function SelfTest.RunChangelog()
+  local d = ns.ChangelogData
+  if type(d) ~= "table" or type(d.entries) ~= "table" or #d.entries == 0 then return false end
+  local kinds = { New = true, Changed = true, Fixed = true, Removed = true }
+  for _, e in ipairs(d.entries) do
+    if type(e.version) ~= "string" or e.version == "" or type(e.notes) ~= "table" or #e.notes == 0 then return false end
+    for _, n in ipairs(e.notes) do
+      if not kinds[n.kind] or type(n.text) ~= "string" or n.text == "" then return false end
+    end
+  end
+  local getMeta = C_AddOns and C_AddOns.GetAddOnMetadata
+  if getMeta then
+    local ok, v = pcall(getMeta, addonName, "Version")
+    if ok and type(v) == "string" and v ~= "" and v ~= d.entries[1].version then return false end
+  end
+  return true
+end
+
 local function yn(v) return v and "yes" or "no" end
 
 -- Informational, non-failing probes.
@@ -199,13 +218,14 @@ function SelfTest.Run()
   local okR, rel = pcall(SelfTest.RunRelevance)
   local okA, adv = pcall(SelfTest.RunAdvertiser)
   local okH, hub = pcall(SelfTest.RunHub)
-  rel, adv, hub = okR and rel or false, okA and adv or false, okH and hub or false
+  local okC, chg = pcall(SelfTest.RunChangelog)
+  rel, adv, hub, chg = okR and rel or false, okA and adv or false, okH and hub or false, okC and chg or false
   local function word(b) return b and "PASS" or "FAIL" end
-  local line = ("TradeChatUI self-test: Parser %s (%d/%d) \194\183 TTL %s \194\183 Dedup %s \194\183 Buffer %s \194\183 Relevance %s \194\183 Advertiser %s \194\183 Hub %s"):format(
-    word(pOK), pN, pT, word(ttl), word(dedup), word(buf), word(rel), word(adv), word(hub))
+  local line = ("TradeChatUI self-test: Parser %s (%d/%d) \194\183 TTL %s \194\183 Dedup %s \194\183 Buffer %s \194\183 Relevance %s \194\183 Advertiser %s \194\183 Hub %s \194\183 Changelog %s"):format(
+    word(pOK), pN, pT, word(ttl), word(dedup), word(buf), word(rel), word(adv), word(hub), word(chg))
   ns.Print(line)
   for _, p in ipairs(SelfTest.Probes()) do ns.Print("  " .. p) end
-  return pOK and ttl and dedup and buf and rel and adv and hub, line
+  return pOK and ttl and dedup and buf and rel and adv and hub and chg, line
 end
 
 ns.commands.test = function() SelfTest.Run() end
