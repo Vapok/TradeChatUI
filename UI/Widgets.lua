@@ -1,0 +1,404 @@
+-- UI/Widgets.lua: "Treasurer's Ledger" widget kit (AD-01 §7.1, UX §1).
+-- Palette/chrome pattern ported from CommunityDKPForever (AD-16.4): gold NineSlice window, gold-trim cards,
+-- medallion overhang. All backdrops go through BackdropTemplate frames; fonts are font OBJECTS only (never SetFont).
+local addonName, ns = ...
+
+local W = {}
+ns.W = W
+
+local CreateFrame = CreateFrame
+local unpack = unpack
+
+----------------------------------------------------------------------
+-- Palette (UX §1.3). Each token = { r, g, b, a }.
+----------------------------------------------------------------------
+local function rgb(hex, a)
+  local r = tonumber(hex:sub(1, 2), 16) / 255
+  local g = tonumber(hex:sub(3, 4), 16) / 255
+  local b = tonumber(hex:sub(5, 6), 16) / 255
+  return { r, g, b, a or 1 }
+end
+
+local HEX = {
+  bg0 = "120E0A", bg1 = "1A140F", bg2 = "241C14", bg3 = "2F2519", bg4 = "3B2E1F",
+  trim = "D9AD33", trimQuiet = "7A5F2A", line = "5A4731", rule = "3D3024",
+  text = "F2E6CF", textMuted = "B9A789", textDisabled = "7E6F59",
+  gold = "FFD100", positive = "6CCB5F", negative = "E8574A", warning = "F0A23B",
+  ruby = "5A1F1A", rubyHover = "7A2B23",
+  intentWTB = "6CB4E8", intentWTS = "F0A23B", intentLF = "4FC9B0", badgeText = "1A1206",
+  reasonKnownRecipe = "6CCB5F", reasonClassService = "B58CE8", reasonBagItem = "6CB4E8",
+  reasonWatchlist = "FFD100", reasonUnlearned = "F0A23B", reasonMat = "D2B07A", reasonClassItem = "8FD0FF",
+  tradeChat = "FFC0C0",
+}
+local C = {}
+for k, v in pairs(HEX) do C[k] = rgb(v) end
+C.glow = rgb("FFD100", 0.45)
+W.C = C
+W.HEX = HEX
+
+-- "|cffRRGGBB" escape for a token
+function W.Hex(token)
+  return "|cff" .. (HEX[token] or HEX.text)
+end
+
+-- Colourise text with a token
+function W.Colorize(token, text)
+  return W.Hex(token) .. tostring(text) .. "|r"
+end
+
+function W.IntentColor(intent)
+  if intent == "WTB" then return C.intentWTB end
+  if intent == "WTS" then return C.intentWTS end
+  if intent == "LF" then return C.intentLF end
+  return C.textMuted
+end
+
+function W.ReasonColor(kind)
+  return C["reason" .. tostring(kind or "")] or C.textMuted
+end
+
+----------------------------------------------------------------------
+-- Fonts: font OBJECT roles (UX §1.4). Never SetFont.
+----------------------------------------------------------------------
+local FONT = {
+  title = "GameFontNormalLarge",
+  heading = "GameFontNormal",
+  body = "GameFontHighlight",
+  caption = "GameFontHighlightSmall",
+  label = "GameFontNormalSmall",
+  readout = "GameFontNormalHuge",
+}
+W.FONT = FONT
+
+function W.SetFontRole(fs, role)
+  local name = FONT[role] or FONT.body
+  local obj = _G[name]
+  if obj then fs:SetFontObject(obj) end
+end
+
+function W.SetColor(fs, token)
+  local c = C[token] or C.text
+  fs:SetTextColor(c[1], c[2], c[3], c[4])
+end
+
+-- parent:CreateFontString with a role + optional colour token
+function W.Text(parent, role, text, justifyH, colorToken)
+  local fs = parent:CreateFontString(nil, "OVERLAY")
+  W.SetFontRole(fs, role)
+  if justifyH then fs:SetJustifyH(justifyH) end
+  if colorToken then W.SetColor(fs, colorToken) end
+  if text then fs:SetText(text) end
+  return fs
+end
+
+----------------------------------------------------------------------
+-- Backdrops (BackdropTemplate only)
+----------------------------------------------------------------------
+local FLAT = "Interface\\Buttons\\WHITE8X8"
+local TIP_BORDER = "Interface\\Tooltips\\UI-Tooltip-Border"
+
+local CARD_BACKDROP = {
+  bgFile = FLAT, edgeFile = TIP_BORDER, tile = false, edgeSize = 12,
+  insets = { left = 3, right = 3, top = 3, bottom = 3 },
+}
+local FLAT_BACKDROP = {
+  bgFile = FLAT, edgeFile = FLAT, tile = false, edgeSize = 1,
+  insets = { left = 1, right = 1, top = 1, bottom = 1 },
+}
+
+function W.NewFrame(parent, frameType, name)
+  return CreateFrame(frameType or "Frame", name, parent, "BackdropTemplate")
+end
+
+-- Apply a fill + border (token names or colour arrays) to a BackdropTemplate frame.
+function W.Paint(f, bg, border, style)
+  local def = (style == "card") and CARD_BACKDROP or FLAT_BACKDROP
+  local setBackdrop = BackdropTemplateMixin and BackdropTemplateMixin.SetBackdrop
+  if setBackdrop and f.SetBackdropColor then
+    setBackdrop(f, def)
+    local b = type(bg) == "string" and C[bg] or bg or C.bg1
+    local e = type(border) == "string" and C[border] or border or C.line
+    f:SetBackdropColor(b[1], b[2], b[3], b[4] or 1)
+    f:SetBackdropBorderColor(e[1], e[2], e[3], e[4] or 1)
+  end
+  return f
+end
+
+----------------------------------------------------------------------
+-- Tooltip helper: gold title + body (UX §2.8)
+----------------------------------------------------------------------
+function W.AttachTooltip(owner, title, body, anchor)
+  owner:HookScript("OnEnter", function(self)
+    if not GameTooltip then return end
+    local t = type(title) == "function" and title() or title
+    local b = type(body) == "function" and body() or body
+    GameTooltip:SetOwner(self, anchor or "ANCHOR_TOP")
+    GameTooltip:SetText(t or "", 1, 0.82, 0)
+    if b and b ~= "" then GameTooltip:AddLine(b, 0.95, 0.9, 0.81, true) end
+    GameTooltip:Show()
+  end)
+  owner:HookScript("OnLeave", function()
+    if GameTooltip then GameTooltip:Hide() end
+  end)
+end
+
+----------------------------------------------------------------------
+-- Card / panel: bg1 fill, UI-Tooltip-Border edge in trimQuiet, optional gold heading + 1px rule
+----------------------------------------------------------------------
+function W.Card(parent, heading)
+  local card = W.NewFrame(parent)
+  W.Paint(card, "bg1", "trimQuiet", "card")
+  if heading then
+    card.Heading = W.Text(card, "heading", heading, "LEFT", "gold")
+    card.Heading:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -9)
+    card.Rule = card:CreateTexture(nil, "ARTWORK")
+    card.Rule:SetColorTexture(C.trimQuiet[1], C.trimQuiet[2], C.trimQuiet[3], 0.9)
+    card.Rule:SetHeight(1)
+    card.Rule:SetPoint("TOPLEFT", card, "TOPLEFT", 10, -26)
+    card.Rule:SetPoint("TOPRIGHT", card, "TOPRIGHT", -10, -26)
+  end
+  return card
+end
+
+----------------------------------------------------------------------
+-- Buttons: normal | primary (ruby) | danger | ready (gold)
+----------------------------------------------------------------------
+local BUTTON_LOOK = {
+  normal  = { bg = "bg2", border = "line", hoverBg = "bg3", hoverBorder = "trim", pushBg = "bg4", text = "text" },
+  primary = { bg = "ruby", border = "trim", hoverBg = "rubyHover", hoverBorder = "gold", pushBg = "bg4", text = "gold" },
+  danger  = { bg = "bg2", border = "negative", hoverBg = "bg3", hoverBorder = "negative", pushBg = "bg4", text = "text" },
+  ready   = { bg = "trim", border = "gold", hoverBg = "gold", hoverBorder = "gold", pushBg = "trimQuiet", text = "badgeText" },
+}
+
+local function refreshButton(b)
+  local look = b.look
+  if not b:IsEnabled() then
+    W.Paint(b, "bg1", "rule")
+    W.SetColor(b.Label, "textDisabled")
+    return
+  end
+  local bg, border = look.bg, look.border
+  if b.pushed then bg = look.pushBg
+  elseif b.hover then bg, border = look.hoverBg, look.hoverBorder end
+  W.Paint(b, bg, border)
+  W.SetColor(b.Label, look.text)
+end
+
+function W.Button(parent, text, variant, width, height)
+  local b = W.NewFrame(parent, "Button")
+  b.look = BUTTON_LOOK[variant or "normal"] or BUTTON_LOOK.normal
+  b:SetSize(width or 100, height or 24)
+  b.Label = W.Text(b, "body", text, "CENTER")
+  b.Label:SetPoint("LEFT", b, "LEFT", 6, 0)
+  b.Label:SetPoint("RIGHT", b, "RIGHT", -6, 0)
+  b.Label:SetWordWrap(false)
+  b:SetScript("OnEnter", function(self) self.hover = true; refreshButton(self) end)
+  b:SetScript("OnLeave", function(self) self.hover = false; self.pushed = false; refreshButton(self) end)
+  b:SetScript("OnMouseDown", function(self) self.pushed = true; refreshButton(self) end)
+  b:SetScript("OnMouseUp", function(self) self.pushed = false; refreshButton(self) end)
+  local baseEnable, baseDisable = b.Enable, b.Disable
+  function b:Enable() baseEnable(self); refreshButton(self) end
+  function b:Disable() baseDisable(self); refreshButton(self) end
+  function b:SetText(t) self.Label:SetText(t or "") end
+  function b:GetText() return self.Label:GetText() end
+  refreshButton(b)
+  return b
+end
+
+-- Square glyph button (close / gear). glyph is plain text drawn with a font object.
+function W.GlyphButton(parent, glyph, variant, width, height)
+  local b = W.Button(parent, glyph, variant, width or 22, height or 20)
+  b.Label:ClearAllPoints()
+  b.Label:SetPoint("CENTER", b, "CENTER", 0, 0)
+  return b
+end
+
+----------------------------------------------------------------------
+-- Edit box: bg0 well, line border, trim on focus
+----------------------------------------------------------------------
+function W.EditBox(parent, width, height, placeholder)
+  local e = CreateFrame("EditBox", nil, parent, "BackdropTemplate")
+  e:SetSize(width or 200, height or 28)
+  e:SetAutoFocus(false)
+  e:SetTextInsets(8, 8, 0, 0)
+  local fo = _G[FONT.body]
+  if fo then e:SetFontObject(fo) end
+  W.Paint(e, "bg0", "line")
+  if placeholder then
+    e.Placeholder = W.Text(e, "body", placeholder, "LEFT", "textDisabled")
+    e.Placeholder:SetPoint("LEFT", e, "LEFT", 8, 0)
+    e.Placeholder:SetPoint("RIGHT", e, "RIGHT", -8, 0)
+  end
+  local function sync(self)
+    if self.Placeholder then
+      self.Placeholder:SetShown((self:GetText() or "") == "" and not self:HasFocus())
+    end
+  end
+  e:SetScript("OnEditFocusGained", function(self) W.Paint(self, "bg0", "trim"); sync(self) end)
+  e:SetScript("OnEditFocusLost", function(self) W.Paint(self, "bg0", "line"); sync(self) end)
+  e:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+  e:HookScript("OnTextChanged", sync)
+  sync(e)
+  return e
+end
+
+----------------------------------------------------------------------
+-- Checkbox: 17x17 well, gold check, optional right-hand label
+----------------------------------------------------------------------
+function W.Checkbox(parent, label, onChange)
+  local cb = W.NewFrame(parent, "Button")
+  cb:SetSize(17, 17)
+  W.Paint(cb, "bg0", "trimQuiet")
+  cb.Check = cb:CreateTexture(nil, "OVERLAY")
+  cb.Check:SetPoint("CENTER")
+  cb.Check:SetSize(9, 9)
+  cb.Check:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 1)
+  cb.Check:Hide()
+  cb.Label = W.Text(cb, "body", label, "LEFT")
+  cb.Label:SetPoint("LEFT", cb, "RIGHT", 6, 0)
+  cb.checked = false
+  function cb:SetChecked(v)
+    self.checked = v and true or false
+    self.Check:SetShown(self.checked)
+  end
+  function cb:GetChecked() return self.checked end
+  cb:SetScript("OnEnter", function(self) if self:IsEnabled() then W.Paint(self, "bg0", "trim") end end)
+  cb:SetScript("OnLeave", function(self) W.Paint(self, "bg0", self:IsEnabled() and "trimQuiet" or "rule") end)
+  cb:SetScript("OnClick", function(self)
+    self:SetChecked(not self.checked)
+    if onChange then onChange(self.checked, self) end
+  end)
+  return cb
+end
+
+----------------------------------------------------------------------
+-- Pill: tinted fill (14%), 1px border (85%), coloured text + leading dot. :Set(text, colorTokenOrArray)
+----------------------------------------------------------------------
+function W.Pill(parent, height)
+  local p = W.NewFrame(parent)
+  p:SetHeight(height or 17)
+  p.Dot = p:CreateTexture(nil, "ARTWORK")
+  p.Dot:SetSize(6, 6)
+  p.Dot:SetPoint("LEFT", p, "LEFT", 6, 0)
+  p.Label = W.Text(p, "caption", "", "LEFT")
+  p.Label:SetPoint("LEFT", p.Dot, "RIGHT", 4, 0)
+  function p:Set(text, color)
+    local c = type(color) == "string" and C[color] or color or C.textMuted
+    self.Label:SetText(text or "")
+    self.Label:SetTextColor(c[1], c[2], c[3], 1)
+    self.Dot:SetColorTexture(c[1], c[2], c[3], 1)
+    W.Paint(self, { c[1], c[2], c[3], 0.14 }, { c[1], c[2], c[3], 0.85 })
+    self:SetWidth(self.Label:GetStringWidth() + 26)
+  end
+  return p
+end
+
+-- Solid intent badge (WTB / WTS / LF), dark text
+function W.IntentBadge(parent)
+  local b = W.NewFrame(parent)
+  b:SetSize(34, 17)
+  b.Label = W.Text(b, "caption", "", "CENTER", "badgeText")
+  b.Label:SetAllPoints()
+  function b:Set(intent)
+    local c = W.IntentColor(intent)
+    self.Label:SetText(intent or "")
+    W.Paint(self, c, c)
+  end
+  return b
+end
+
+----------------------------------------------------------------------
+-- Chrome factory (AD-16.4 pattern): PortraitFrameTemplate + NoPortrait gold NineSlice; plaque fallback.
+----------------------------------------------------------------------
+local FOREVER_TEMPLATE = "PortraitFrameTemplate"
+local FOREVER_LAYOUT = "ButtonFrameTemplateNoPortrait"
+local FOREVER_BORDER = { 1, 0.84, 0.45, 1 }
+local FOREVER_BG_TINT = { 0.55, 0.45, 0.33 }
+
+function W.HasTemplate(name)
+  return (C_XMLUtil and C_XMLUtil.GetTemplateInfo and C_XMLUtil.GetTemplateInfo(name) ~= nil) and true or false
+end
+
+local function applyForeverChrome(f)
+  local nine = f.NineSlice
+  if nine then
+    local ok = NineSliceUtil and NineSliceUtil.ApplyLayoutByName
+      and pcall(NineSliceUtil.ApplyLayoutByName, nine, FOREVER_LAYOUT)
+    if not ok and ButtonFrameTemplate_HidePortrait then pcall(ButtonFrameTemplate_HidePortrait, f) end
+    if nine.SetBorderColor then pcall(nine.SetBorderColor, nine, unpack(FOREVER_BORDER)) end
+  end
+  if f.PortraitContainer and f.PortraitContainer.Hide then f.PortraitContainer:Hide() end
+  if f.portrait and f.portrait.Hide then f.portrait:Hide() end
+  if f.Bg and f.Bg.SetVertexColor then f.Bg:SetVertexColor(unpack(FOREVER_BG_TINT)) end
+  if f.TopTileStreaks and f.TopTileStreaks.Show then f.TopTileStreaks:Show() end
+end
+
+-- Returns frame with f.chrome = "window" | "plaque", f.TitleLabel, f.Content (interior anchor frame).
+function W.CreateChromeFrame(name, parent, title)
+  local f
+  if W.HasTemplate(FOREVER_TEMPLATE) then
+    local ok, fr = pcall(CreateFrame, "Frame", name, parent, FOREVER_TEMPLATE)
+    if ok and fr then
+      f = fr
+      applyForeverChrome(f)
+      if f.SetTitle then f:SetTitle(title or "") end
+      local t = (f.GetTitleText and f:GetTitleText()) or (f.TitleContainer and f.TitleContainer.TitleText)
+      if t then
+        W.SetFontRole(t, "title")
+        t:SetJustifyH("LEFT")
+        t:SetWordWrap(false)
+        if f.TitleContainer then
+          t:ClearAllPoints()
+          t:SetPoint("LEFT", f.TitleContainer, "LEFT", 62, 0)
+          t:SetPoint("RIGHT", f.TitleContainer, "RIGHT", -70, 0)
+        end
+        f.TitleLabel = t
+      end
+      f.chrome = "window"
+    end
+  end
+  if not f then
+    f = CreateFrame("Frame", name, parent, "BackdropTemplate")
+    W.Paint(f, "bg0", "trim", "card")
+    f.Header = W.NewFrame(f)
+    f.Header:SetPoint("TOPLEFT", f, "TOPLEFT", 3, -3)
+    f.Header:SetPoint("TOPRIGHT", f, "TOPRIGHT", -3, -3)
+    f.Header:SetHeight(32)
+    W.Paint(f.Header, "bg2", "trimQuiet")
+    f.TitleLabel = W.Text(f.Header, "title", title or "", "LEFT", "gold")
+    f.TitleLabel:SetPoint("LEFT", f.Header, "LEFT", 62, 0)
+    f.chrome = "plaque"
+  end
+  f.Content = CreateFrame("Frame", nil, f)
+  f.Content:SetPoint("TOPLEFT", f, "TOPLEFT", 12, f.chrome == "window" and -30 or -38)
+  f.Content:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 10)
+  return f
+end
+
+-- Overhanging 54 px medallion (UX §2.1): TOPLEFT -13,+16, click-through, above the border.
+W.MEDALLION_TEXTURE = "Interface\\AddOns\\TradeChatUI\\Media\\Textures\\tcui-medallion"
+function W.AttachMedallion(f)
+  if f.Medallion then return f.Medallion end
+  local m = CreateFrame("Frame", nil, f)
+  m:SetSize(54, 54)
+  m:SetPoint("TOPLEFT", f, "TOPLEFT", -13, 16)
+  m:SetFrameLevel(((f.NineSlice and f.NineSlice:GetFrameLevel()) or f:GetFrameLevel()) + 5)
+  m:EnableMouse(false)
+  m.Icon = m:CreateTexture(nil, "ARTWORK")
+  m.Icon:SetAllPoints()
+  m.Icon:SetTexture(W.MEDALLION_TEXTURE)
+  f.Medallion = m
+  return m
+end
+
+-- Small coloured status dot (tab dots, ad strip)
+function W.Dot(parent, size)
+  local d = parent:CreateTexture(nil, "OVERLAY")
+  d:SetSize(size or 8, size or 8)
+  d:SetColorTexture(1, 1, 1, 1)
+  function d:SetToken(token)
+    local c = type(token) == "string" and C[token] or token or C.textMuted
+    self:SetVertexColor(c[1], c[2], c[3], c[4] or 1)
+  end
+  return d
+end
