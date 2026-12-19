@@ -330,14 +330,43 @@ end
 -- First-run tip (TCUI-005 BR-5)
 ----------------------------------------------------------------------
 local function buildTip(f)
-  local tip = W.Card(f, "Welcome to TradeChatUI")
-  tip:SetSize(500, 214)
-  tip:SetFrameLevel(f:GetFrameLevel() + 40)
-  tip:SetPoint("TOPLEFT", f.PageArea, "TOPLEFT", 30, -24)
-  tip:Hide()
+  -- Scrim: dims the page area only (never the title bar, tabs, rail or footer) and blocks page clicks.
+  local scrim = CreateFrame("Frame", nil, f)
+  scrim:SetAllPoints(f.PageArea)
+  scrim:SetFrameLevel(f:GetFrameLevel() + 40)
+  scrim:EnableMouse(true)
+  local dim = scrim:CreateTexture(nil, "BACKGROUND")
+  dim:SetAllPoints(scrim)
+  dim:SetColorTexture(0, 0, 0, 0.60)
+  scrim:Hide()
+
+  -- Card: 420x248 (AD-02 O-A1), gold border + inner rule, drop shadow behind.
+  local tip = W.NewFrame(scrim)
+  tip:SetSize(420, 248)
+  tip:SetPoint("CENTER", scrim, "CENTER", 0, 0)
+  tip:SetFrameLevel(scrim:GetFrameLevel() + 2)
+  W.Paint(tip, "bg1", { 0.851, 0.678, 0.2, 1 }, "card")
+  local shadow = tip:CreateTexture(nil, "BACKGROUND", nil, -8)
+  shadow:SetColorTexture(0, 0, 0, 0.5)
+  shadow:SetPoint("TOPLEFT", tip, "TOPLEFT", 4, -4)
+  shadow:SetPoint("BOTTOMRIGHT", tip, "BOTTOMRIGHT", 6, -6)
+  local inner = W.NewFrame(tip)
+  inner:SetPoint("TOPLEFT", tip, "TOPLEFT", 5, -5)
+  inner:SetPoint("BOTTOMRIGHT", tip, "BOTTOMRIGHT", -5, 5)
+  inner:SetFrameLevel(tip:GetFrameLevel() + 1)
+  W.Paint(inner, { 0, 0, 0, 0 }, "trimQuiet")
+
+  tip.Title = W.Text(tip, "title", "Welcome to TradeChatUI", "CENTER", "gold")
+  tip.Title:SetPoint("TOP", tip, "TOP", 0, -14)
+  local rule = tip:CreateTexture(nil, "ARTWORK")
+  rule:SetColorTexture(C.trimQuiet[1], C.trimQuiet[2], C.trimQuiet[3], 0.9)
+  rule:SetHeight(1)
+  rule:SetPoint("TOPLEFT", tip, "TOPLEFT", 14, -38)
+  rule:SetPoint("TOPRIGHT", tip, "TOPRIGHT", -14, -38)
+
   tip.Body = W.Text(tip, "body", "", "LEFT")
-  tip.Body:SetPoint("TOPLEFT", tip, "TOPLEFT", 14, -36)
-  tip.Body:SetWidth(470)
+  tip.Body:SetPoint("TOPLEFT", tip, "TOPLEFT", 18, -48)
+  tip.Body:SetWidth(384)
   tip.Body:SetJustifyV("TOP")
   tip.Body:SetWordWrap(true)
   tip.Body:SetText(table.concat({
@@ -345,17 +374,19 @@ local function buildTip(f)
     W.Colorize("gold", "I Might Buy") .. " - WTS listings that match your needs.",
     W.Colorize("gold", "Trade Chat") .. " - the live Trade scroll with a compose bar, quiet by default.",
     W.Colorize("gold", "Advertise") .. " - post your own ad. The game requires a real click, so nothing is ever auto-sent.",
+    "Trade is hidden from your regular chat tabs by default. Untick Hide Trade in chat windows at the bottom to bring it back.",
   }, "\n\n"))
-  tip.Dont = W.Checkbox(tip, "Don't show again", nil)
-  tip.Dont:SetPoint("BOTTOMLEFT", tip, "BOTTOMLEFT", 14, 12)
+  tip.Dont = W.CheckBox(tip, "Don't show again", nil)
+  tip.Dont:SetPoint("BOTTOMLEFT", tip, "BOTTOMLEFT", 16, 16)
   tip.Dont:SetChecked(true)
-  tip.Ok = W.Button(tip, "Got it", "primary", 90, 26)
-  tip.Ok:SetPoint("BOTTOMRIGHT", tip, "BOTTOMRIGHT", -14, 10)
+  tip.Ok = W.Button(tip, "Got it", "primary", 106, 28)
+  tip.Ok:SetPoint("BOTTOMRIGHT", tip, "BOTTOMRIGHT", -16, 14)
   tip.Ok:SetScript("OnClick", function()
     if tip.Dont:GetChecked() then ns.DB.Set("firstRunDone", true) end
-    tip:Hide()
+    scrim:Hide()
   end)
-  f.Tip = tip
+  scrim.Card = tip
+  f.Tip = scrim
 end
 
 function MW.ShowTip()
@@ -408,7 +439,7 @@ function MW.Create()
     f.TitleLabel:SetPoint("RIGHT", f, "TOPRIGHT", -92, -11)
   end
 
-  -- Header rail (right to left, centred y=-11): ruby X @ -22, gear @ -52; -78 reserved for Change Log (TCUI-009 C37)
+  -- Header rail (right to left, centred y=-11): ruby X @ -22, gear @ -52, Change Log scroll @ -78
   if f.CloseButton and f.CloseButton.Hide then   -- hide the template's own close button
     f.CloseButton:Hide()
     f.CloseButton:SetAlpha(0)
@@ -423,6 +454,13 @@ function MW.Create()
   gear:SetPoint("CENTER", f, "TOPRIGHT", -52, -11)
   gear:SetScript("OnClick", function() if ns.OpenOptions then ns.OpenOptions() end end)
   f.OptionsButton = gear
+  local scroll = W.IconButton(f, "changelog", 18, "Change Log", function()
+    return "Version " .. ((ns.Changelog and ns.Changelog.CurrentVersion()) or "")
+  end)
+  scroll:SetFrameLevel(f:GetFrameLevel() + 20)
+  scroll:SetPoint("CENTER", f, "TOPRIGHT", -78, -11)
+  scroll:SetScript("OnClick", function() if ns.Changelog then ns.Changelog.Toggle() end end)
+  f.ChangelogButton = scroll
 
   buildFooter(f)
 
