@@ -196,9 +196,11 @@ BINDING_HEADER_TRADECHATUI = "TradeChatUI"
 BINDING_NAME_TCUI_TOGGLE = "Toggle TradeChatUI"
 BINDING_NAME_TCUI_POST_AD = "Post Ad"
 
--- Route for the TCUI_POST_AD binding: harmless no-op until the advertiser lands (C20 replaces it).
--- The binding body runs on the key press, which is the hardware event the advertiser will need.
-ns.commands.postad = ns.commands.postad or function() end
+-- Route for the TCUI_POST_AD binding and /tcui postad (not listed in help). The binding body runs on the key press,
+-- which IS the hardware event, so PostNow -> Sender.Send stays synchronous (TCUI-004 AC-4). Never called from a timer.
+ns.commands.postad = function()
+  if ns.Advertiser and ns.Advertiser.PostNow then ns.Advertiser.PostNow() end
+end
 
 ----------------------------------------------------------------------
 -- Dev-only: /tcui debug spike | channel   (NOT listed in help). AD-01 §9 Feasibility Spike S-1.
