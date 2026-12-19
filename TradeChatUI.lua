@@ -450,6 +450,9 @@ ns.commands.debug = function(rest)
     debugSkills()
   elseif sub == "lockbox" then
     debugLockbox()
+  elseif sub == "footer" then
+    if ns.MainWindow and ns.MainWindow.DebugFooter then ns.MainWindow.DebugFooter()
+    else ns.Print("debug footer: MainWindow not loaded") end
   else
     ns.Print("debug: spike | channel | hub | spells | skills | lockbox")
   end

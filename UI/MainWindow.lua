@@ -335,14 +335,24 @@ end
 ----------------------------------------------------------------------
 -- Footer: stats (SC-7) + suppression + ad strip
 ----------------------------------------------------------------------
-local function statCell(parent, caption, anchor, x, width, tip)
+local STAT_CAPTIONS = {
+  Seen = { "TRADE LINES SEEN", "LINES SEEN" },
+  Dropped = { "CHATTER DROPPED", "DROPPED" },
+  Captured = { "CAPTURED (ALL)", "CAPTURED" },
+  Matches = { "YOUR MATCHES", "MATCHES" },
+}
+local STAT_ORDER = { "Seen", "Dropped", "Captured", "Matches" }
+local CAP_NUDGE_Y = 0
+local footerCompact = false
+
+-- Holder = exact two-line ink box (caption on top, value on bottom); sized in layoutFooter.
+local function statCell(parent, caption, tip)
   local cell = CreateFrame("Frame", nil, parent)
-  cell:SetSize(width, 34)
-  cell:SetPoint("LEFT", anchor, anchor == parent and "LEFT" or "RIGHT", x, 0)
+  cell:SetSize(60, 24)
   cell.Caption = W.Text(cell, "label", caption, "LEFT", "textMuted")
-  cell.Caption:SetPoint("TOPLEFT", cell, "TOPLEFT", 0, -2)
+  cell.Caption:SetPoint("TOPLEFT", cell, "TOPLEFT", 0, 0)
   cell.Value = W.Text(cell, "body", "0", "LEFT")
-  cell.Value:SetPoint("TOPLEFT", cell.Caption, "BOTTOMLEFT", 0, -2)
+  cell.Value:SetPoint("BOTTOMLEFT", cell, "BOTTOMLEFT", 0, 0)
   cell:EnableMouse(true)
   W.AttachTooltip(cell, caption, tip)
   return cell
@@ -392,6 +402,7 @@ local function applyAdStrip()
     normalBtn:SetText("Start in Advertise"); normalBtn:Enable()
   end
   if state ~= "cooling" and state ~= "blocked" and state ~= "ready" then normalBtn:Enable() end
+  MW.FitAdStatus()
 end
 
 -- state: "stopped" | "cooling" | "ready" | "blocked"; info = { clock?, reason?, buttonText?, onClick? }
@@ -449,6 +460,65 @@ local function syncSuppressBox()
   end
 end
 
+-- Re-measure and place every footer child on the one midline (all anchors LEFT/RIGHT/CENTER at y = 0).
+local function layoutFooter(ft)
+  local compact = (ft:GetWidth() or 0) < 900
+  footerCompact = compact
+  local x = 12
+  local lastSepX = x
+  for i, key in ipairs(STAT_ORDER) do
+    local h = ft[key]
+    h.Caption:SetText(STAT_CAPTIONS[key][compact and 2 or 1])
+    ft.Measure:SetText(key == "Dropped" and "99,999 (100%)" or "99,999")
+    local w = math.ceil(math.max(h.Caption:GetStringWidth() or 0, ft.Measure:GetStringWidth() or 0))
+    h:SetWidth(w)
+    h:SetHeight(math.ceil(h.Caption:GetStringHeight() or 0) + 2 + math.ceil(ft.Measure:GetStringHeight() or 0))
+    h:ClearAllPoints()
+    h:SetPoint("LEFT", ft, "LEFT", x, 0)
+    x = x + w
+    lastSepX = x + 11
+    local sep = ft.Seps[i]
+    sep:ClearAllPoints()
+    sep:SetPoint("CENTER", ft, "LEFT", lastSepX, 0)
+    x = x + 22
+  end
+  ft.Suppress:ClearAllPoints()
+  ft.Suppress:SetPoint("LEFT", ft, "LEFT", lastSepX + 22, 0)
+  local lw = (ft.Suppress.Label and ft.Suppress.Label:GetStringWidth()) or 0
+  ft.CheckRight = lastSepX + 22 + 17 + 6 + lw
+  MW.FitAdStatus()
+end
+
+-- Ad status text/dot/buttons: normal strip, compact (hidden), or Advertise-tab "Campaign" mode (Gate 1 G-3a).
+function MW.FitAdStatus()
+  local ft = frame and frame.Footer
+  if not (ft and ft.AdText) then return end
+  local text, dot = ft.AdText, ft.AdDot
+  local running = adStripState ~= "stopped"
+  text:ClearAllPoints()
+  if activeKey == "ADVERTISE" then
+    ft.AdButton:Hide(); ft.AdReadyButton:Hide()
+    text:SetPoint("RIGHT", ft, "RIGHT", -14, CAP_NUDGE_Y)
+    text:SetText(running and "Campaign running" or "Campaign stopped")
+    W.SetColor(text, running and "positive" or "textMuted")
+    if running then dot:SetToken("positive") end
+    text:SetShown(true)
+    dot:SetShown(running)
+  else
+    text:SetPoint("RIGHT", ft.AdButton, "LEFT", -10, CAP_NUDGE_Y)
+    ft.AdButton:SetShown(adStripState ~= "ready")
+    ft.AdReadyButton:SetShown(adStripState == "ready")
+    text:SetShown(not footerCompact)
+    dot:SetShown(not footerCompact and running)
+  end
+  text:SetWidth(0)
+  if text:IsShown() and activeKey ~= "ADVERTISE" then
+    local buttonLeft = (ft:GetWidth() or 0) - 10 - 128
+    local available = buttonLeft - 10 - ((ft.CheckRight or 0) + 16) - 14
+    if available > 0 and (text:GetStringWidth() or 0) > available then text:SetWidth(available) end
+  end
+end
+
 local function buildFooter(f)
   local ft = W.Card(f.Content)
   ft:SetHeight(46)
@@ -456,40 +526,46 @@ local function buildFooter(f)
   ft:SetPoint("BOTTOMRIGHT", f.Content, "BOTTOMRIGHT", 0, 0)
   f.Footer = ft
 
-  local pad = CreateFrame("Frame", nil, ft)
-  pad:SetSize(1, 1)
-  pad:SetPoint("LEFT", ft, "LEFT", 12, 0)
-  ft.Seen = statCell(ft, "TRADE LINES SEEN", pad, 0, 120,
-    "Trade channel lines captured this session.")
-  ft.Dropped = statCell(ft, "CHATTER DROPPED", ft.Seen, 6, 120,
+  ft.Measure = W.Text(ft, "body", "99,999", "LEFT")
+  ft.Measure:Hide()
+  ft.Seen = statCell(ft, STAT_CAPTIONS.Seen[1], "Trade channel lines captured this session.")
+  ft.Dropped = statCell(ft, STAT_CAPTIONS.Dropped[1],
     "Conversation lines kept out of the listing feed (they remain in the Trade Chat tab).")
-  ft.Captured = statCell(ft, "CAPTURED (ALL)", ft.Dropped, 6, 110,
+  ft.Captured = statCell(ft, STAT_CAPTIONS.Captured[1],
     "Trade listings seen from all players within the listing lifetime (snoozed senders excluded). Click to open Trade Chat.")
   ft.Captured:SetScript("OnMouseUp", function() MW.SelectTab("TRADE_CHAT") end)
-  ft.Matches = statCell(ft, "YOUR MATCHES", ft.Captured, 6, 100,
+  ft.Matches = statCell(ft, STAT_CAPTIONS.Matches[1],
     "Captured listings that match you (professions, class services, recipes, bag items, watchlist). The Relevant filter on Selling, Buying and Services shows only these.")
+
+  ft.Seps = {}
+  for i = 1, 4 do
+    local t = ft:CreateTexture(nil, "ARTWORK")
+    t:SetColorTexture(C.rule[1], C.rule[2], C.rule[3], 1)
+    t:SetSize(1, 28)
+    ft.Seps[i] = t
+  end
 
   ft.Suppress = W.Checkbox(ft, "Hide Trade in chat windows", function(on)
     ns.DB.Set("suppressNativeTrade", on)
   end)
-  ft.Suppress:SetPoint("LEFT", ft.Matches, "RIGHT", 20, 0)
   W.AttachTooltip(ft.Suppress, "Hide Trade in chat windows",
     "Trade lines are hidden in default chat frames. TradeChatUI still captures everything. Untick to restore.")
 
   -- Ad strip (wired by TCUI-004 through MW.SetAdStrip)
-  ft.AdButton = W.Button(ft, "Start in Advertise", "normal", 128, 26)
+  ft.AdButton = W.Button(ft, "Start in Advertise", "normal", 128, 30)
   ft.AdButton:SetPoint("RIGHT", ft, "RIGHT", -10, 0)
   ft.AdButton:SetScript("OnClick", adClick)
-  ft.AdReadyButton = W.Button(ft, "Post Ad", "ready", 128, 26)
+  ft.AdReadyButton = W.Button(ft, "Post Ad", "ready", 128, 30)
   ft.AdReadyButton:SetPoint("RIGHT", ft, "RIGHT", -10, 0)
   ft.AdReadyButton:SetScript("OnClick", adClick)
   ft.AdReadyButton:Hide()
   ft.AdText = W.Text(ft, "caption", "", "RIGHT")
-  ft.AdText:SetPoint("RIGHT", ft.AdButton, "LEFT", -8, 0)
-  ft.AdText:SetWidth(150)
+  ft.AdText:SetWordWrap(false)
+  ft.AdText:SetPoint("RIGHT", ft.AdButton, "LEFT", -10, CAP_NUDGE_Y)
   ft.AdDot = W.Dot(ft, 8)
   ft.AdDot:SetPoint("RIGHT", ft.AdText, "LEFT", -6, 0)
 
+  ft:SetScript("OnSizeChanged", function(self) layoutFooter(self) end)
   ft:SetScript("OnShow", function()
     updateStats()
     syncAdFromAdvertiser()
@@ -504,7 +580,31 @@ local function buildFooter(f)
     if statsTicker then statsTicker:Cancel(); statsTicker = nil end
   end)
   syncSuppressBox()
+  layoutFooter(ft)
   applyAdStrip()
+end
+
+-- /tcui debug footer: every element's vertical centre vs the footer midline (gate2_11 regression probe).
+function MW.DebugFooter()
+  local ft = frame and frame.Footer
+  if not ft then ns.Print("debug footer: open the window first (/tcui)") return end
+  local top, bottom = ft:GetTop(), ft:GetBottom()
+  if not (top and bottom) then ns.Print("debug footer: footer not laid out yet; show the window first") return end
+  local centre = (top + bottom) / 2
+  local function probe(name, obj)
+    if not (obj and obj.GetTop and obj:GetTop() and obj:GetBottom()) then
+      ns.Print(string.format("  %s: not laid out", name)) return
+    end
+    local dy = ((obj:GetTop() + obj:GetBottom()) / 2) - centre
+    ns.Print(string.format("  %s dy = %.1f %s", name, dy, math.abs(dy) > 1 and "FAIL" or "OK"))
+  end
+  ns.Print(string.format("debug footer: compact=%s width=%.0f", tostring(footerCompact), ft:GetWidth() or 0))
+  for _, key in ipairs(STAT_ORDER) do probe(key, ft[key]) end
+  for i = 1, 4 do probe("Sep" .. i, ft.Seps[i]) end
+  probe("Suppress", ft.Suppress)
+  probe("AdText", ft.AdText)
+  probe(ft.AdReadyButton:IsShown() and "AdReadyButton" or "AdButton",
+    ft.AdReadyButton:IsShown() and ft.AdReadyButton or ft.AdButton)
 end
 
 ----------------------------------------------------------------------
@@ -666,13 +766,6 @@ function MW.Create()
   grip:SetScript("OnMouseDown", function() f:StartSizing("BOTTOMRIGHT") end)
   grip:SetScript("OnMouseUp", function() f:StopMovingOrSizing(); saveGeometry() end)
 
-  -- Responsive footer (UX §2.6): narrow windows drop the ad status text
-  f:SetScript("OnSizeChanged", function(self, w)
-    local narrow = (w or self:GetWidth()) < 900
-    self.Footer.AdText:SetShown(not narrow)
-    self.Footer.AdDot:SetShown(not narrow and adStripState ~= "stopped")
-  end)
-
   buildTip(f)
 
   f:SetScript("OnShow", function(self)
@@ -721,6 +814,7 @@ function MW.GetActiveTab()
 end
 
 if ns.Bus then
+  ns.Bus:Register("TCUI_TAB_CHANGED", MW, function() MW.FitAdStatus() end)
   ns.Bus:Register("TCUI_AD_STATE", MW, function(name, info) syncAdState(name, info) end)
   ns.Bus:Register("TCUI_SETTINGS_CHANGED", MW, function(path)
     if path == "suppressNativeTrade" or path == "*" then syncSuppressBox() end
