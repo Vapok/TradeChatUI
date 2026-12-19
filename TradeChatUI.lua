@@ -236,7 +236,7 @@ end
 
 local function buildSpike()
   local W = ns.W
-  local f = CreateFrame("Frame", "TradeChatUISpikeFrame", UIParent, "BackdropTemplate")
+  local f = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
   f:SetSize(380, 250)
   f:SetPoint("CENTER", UIParent, "CENTER", 0, 120)
   f:SetFrameStrata("DIALOG")
