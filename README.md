@@ -1,6 +1,6 @@
 # TradeChatUI
 
-TradeChatUI gives you a calmer way to keep up with Trade chat. It pulls out the lines that matter to you, gives you a quiet place to read and reply to Trade, and helps you post your own ads without digging through bags and recipe lists.
+TradeChatUI gives you a calmer way to keep up with Trade chat. It sorts the posts into tabs, highlights the ones that fit your character, gives you a quiet place to read and reply to Trade, and helps you post your own ads without digging through bags and recipe lists.
 
 ## Installation
 
@@ -9,30 +9,41 @@ TradeChatUI gives you a calmer way to keep up with Trade chat. It pulls out the 
    `World of Warcraft/_forever_/Interface/AddOns/TradeChatUI`
 3. Start the game (or type `/reload` if you are already in it). Make sure TradeChatUI is enabled in the add-ons list on the character select screen.
 
-## Features
+## Tabs
 
-### I Can Help and I Might Buy
+The window has five tabs along the bottom: **Selling**, **Buying**, **Services**, **Trade Chat**, and **Advertise**. Each tab shows a count badge so you can see what is waiting.
 
-The feed watches Trade and shows you two kinds of lines:
+### Selling, Buying, and Services
 
-- **I Can Help** lists people asking for something you can make, have in your bags, or can provide with your class services.
-- **I Might Buy** lists sale posts that match what you need, including items on your Watchlist.
+These three tabs sort Trade posts for you:
 
-Lines are matched against the recipes you know, your class services, what is in your bags, and your Watchlist. The ones that fit you stay at the top.
+- **Selling** shows WTS posts for goods from all of Trade.
+- **Buying** shows WTB posts for goods from all of Trade.
+- **Services** shows crafting and class services, both offers (WTS or LFW) and requests (LF or WTB).
 
-Lockboxes and junkboxes get special handling. If a request is for a box above your current Lockpicking skill, it is left out of I Can Help. Boxes you can open show the skill they need. This works for plain-text messages and for linked items.
+Each tab has an **All / Relevant** toggle. **All** is the default. It shows every live listing in the category, and the ones that fit your character are highlighted in gold with a tag that explains why, such as **Watchlist**, **Your Profession**, **Known Recipe**, or **Class Service**. **Relevant** hides everything else, so you only see the listings that fit you. Each tab remembers its own choice.
+
+Your character is matched against:
+
+- The recipes and enchants you know
+- Your class services
+- Items in your bags
+- Profession requests for the professions you have
+- Your Watchlist
 
 Listings disappear a few minutes after the last time they were posted. The default is 5 minutes, and you can change it in Options. If someone posts the same thing over and over, you see one row instead of a pile of duplicates.
 
-Each row has three buttons:
+Use the search box at the top of a tab to filter by item, sender, or reason. Each row has three buttons:
 
 - **Whisper** opens a whisper with a message you already wrote. Nothing is sent until you press Enter.
-- **Snooze** hides posts from that sender for a while. Use the **Snoozed senders** button at the top to see who is snoozed and to unsnooze anyone early.
+- **Snooze** hides posts from that sender for a while. Use **Snoozed senders** at the top to see who is snoozed and unsnooze anyone early.
 - **Dismiss** removes that one listing.
 
-Use the search box at the top to filter the feed by item, sender, or reason. If the feed has nothing to show yet, the **Browse Trade Chat** button takes you to the Trade Chat tab.
+### Lockboxes and junkboxes
 
-### Trade Chat tab
+Lockboxes and junkboxes get special handling. If a request is for a box above your current Lockpicking skill, it is left out of Relevant. Boxes you can open show the skill they need. This works for plain-text messages and for linked items.
+
+### Trade Chat
 
 The Trade Chat tab is a quiet place to read Trade and type your own messages.
 
@@ -41,21 +52,23 @@ The Trade Chat tab is a quiet place to read Trade and type your own messages.
 - Shift-click an item or spell to link it into your message.
 - The counter under the box shows how many characters you have used. Trade messages are limited to 255 characters.
 - Press the Up and Down arrows to recall messages you sent earlier.
-- You can turn on an unread dot on the tab in Options. The unread dot is off by default.
+- You can turn on an unread dot on the tab in Options. It is off by default.
 
-### Hiding Trade from your chat windows
+### Trade in your regular chat windows
 
-Trade is hidden from your default chat windows by default, so it stays out of your regular chat tabs. To see Trade in those windows again, open Options and untick **Hide Trade lines in default chat windows**.
+Trade is hidden from your default chat windows out of the box, so it stays out of your regular chat tabs. To see Trade there again, untick **Hide Trade lines in default chat windows** in Options, or change it from the footer.
 
-### Advertiser
+## Advertise
 
-The Advertise tab helps you post ads for your items and services.
+The Advertise tab helps you post your own ads for items and services.
 
-1. Pick what you want to advertise. Items can come from your bags, recipes you know, your class services, or a saved template.
-2. Set how often the ad should repeat. The first post is ready as soon as you press Start.
-3. Press **Post Ad** each time you want to post. The game needs a real click or key press for every post, so the addon does not post for you on a timer.
+1. **Saved Templates** sits across the top. Pick a saved template, or choose **New from current text...** from the menu to save the ad you are writing.
+2. Pick a source below the templates. Each crafting profession has its own chip with a live recipe count, and **Class Services** and **Bag Items** have chips too. Search the list, then click a recipe (or its Add button) to put it in your ad text.
+3. Each recipe shows a difficulty dot: orange, yellow, green, or grey. The dot reflects your last scan of that profession.
+4. Set how often the ad should repeat. The first post is ready as soon as you press Start.
+5. When the ad is ready, the **READY — Click to Post** button pulses. Click it to post. The game needs a real click or key press for every post, so the addon never sends an ad by itself.
 
-The Post Ad button pulses when an ad is ready to go. Built-in guardrails limit how often ads can go out, so the addon will tell you when it needs to wait.
+Built-in guardrails limit how often ads can go out, so the addon will tell you when it needs to wait.
 
 ### Skill level in your ads
 
@@ -64,23 +77,27 @@ If you advertise a profession service, you can have the ad show your current ski
 - `%sl%` or `%skill_level%` is replaced with your live skill in the profession named in the ad, such as `Lockpicking (%sl%)`.
 - `%lockpicking%` works the same way for lockpicking ads.
 
-The number is read at the moment you post, so when you rank up you do not need to edit the ad. If TradeChatUI does not know your skill yet, the token is left out of the message and you see a warning.
+The preview under the ad shows the number as it will appear. The number is read at the moment you post, so when you rank up you do not need to edit the ad. If TradeChatUI does not know your skill yet, the token is left out of the message and you see a warning.
 
-**Tip for professions:** open each profession window once so TradeChatUI can learn your recipes. After that, recipes you know show up in the Advertiser and in the feed.
+**Tip for professions:** open each profession window once so TradeChatUI can learn your recipes. After that, those recipes show up in the Advertise tab and in the feed.
 
-### City launcher
+## City launcher
 
-When you are in a major city, a TradeChatUI button appears on your chat window. Click it to open or close the feed, the Trade Chat tab, and the Advertiser. The button shows a count of new matches and glows when an ad is ready. The first time you visit a city, a short tip explains the button. The button only shows in cities, but `/tcui` and your keybind work anywhere.
+When you are in a major city, a TradeChatUI button appears on your chat window. Click it to open or close TradeChatUI. The button shows a count of new matches you have not seen yet, and it glows gold when an ad is ready. The first time you visit a city, a short tip explains the button. The button only shows in cities, but `/tcui` and your keybind work anywhere.
 
-### Options and Watchlist
+## Footer
 
-Open the settings from the gear icon in the TradeChatUI window, or from `/tcui options`. TradeChatUI also has a page in the game's Settings menu.
+A bar along the bottom of the window shows your counts. On the Advertise tab it shows your campaign status. The footer tightens up when the window is narrow. It also has the **Hide Trade in chat windows** checkbox.
+
+## Options and Watchlist
+
+Open the settings from the gear icon in the TradeChatUI window, from `/tcui options`, or from the TradeChatUI page in the game's Settings menu.
 
 Your **Watchlist** is saved per character. Add an item by Shift-clicking it into the Watchlist box, or with `/tcui watch <item or link>`. You can rename an entry right in the list.
 
-### Change Log
+## Change Log
 
-The Change Log lists what changed in each version. Click the scroll icon in the TradeChatUI window header to open it at any time. It also opens once by itself after each update, and the version number is shown at the top. Press Escape to close it, and press Escape again to close the main window.
+The Change Log lists what changed in each version. Click the scroll icon in the TradeChatUI window header to open it at any time. It also opens by itself once after each update. Press Escape to close it, and press Escape again to close the main window.
 
 ## Commands
 
