@@ -564,3 +564,226 @@ function W.Dot(parent, size)
   end
   return d
 end
+
+----------------------------------------------------------------------
+-- CountBadge (AD-02 §5.1 / UX §10.13): bold pill, height 18, width max(24, textW+16), "99+" never clips.
+-- Contrast: active 15.19, inactive-emphasised 13.42, inactive-muted >= 6.8.
+----------------------------------------------------------------------
+function W.CountBadge(parent)
+  local b = W.NewFrame(parent)
+  b:SetHeight(18)
+  b:SetFrameLevel(parent:GetFrameLevel() + 3)
+  b:EnableMouse(false)
+  b.Text = b:CreateFontString(nil, "OVERLAY")
+  W.SetFontRole(b.Text, "badge")
+  b.Text:SetPoint("CENTER", b, "CENTER", 0, 0)
+  b.count, b.emphasized, b.active = 0, false, false
+
+  function b:Refresh()
+    local n = tonumber(self.count) or 0
+    if n <= 0 then self:Hide(); return end
+    self.Text:SetText(n > 99 and "99+" or tostring(n))
+    self:SetWidth(math.max(24, self.Text:GetStringWidth() + 16))
+    local bg, fg
+    if self.active then bg, fg = "badgeBgA", "badgeTextA"
+    elseif self.emphasized then bg, fg = "badgeBgI", "gold"
+    else bg, fg = "badgeBgI", "textMuted" end
+    W.Paint(self, bg, "trim")
+    W.SetColor(self.Text, fg)
+    self:Show()
+  end
+
+  -- n: nil/0 hides. emphasized: unseen matches on an inactive tab. active: parent tab is selected.
+  function b:SetCount(n, emphasized, active)
+    self.count = n
+    self.emphasized = emphasized and true or false
+    if active ~= nil then self.active = active and true or false end
+    self:Refresh()
+  end
+  function b:SetActiveTab(active)
+    self.active = active and true or false
+    self:Refresh()
+  end
+  b:Hide()
+  return b
+end
+
+----------------------------------------------------------------------
+-- Tab (AD-02 §5.1 / UX §10.2, §10.13): chamfered, beveled, gold-trimmed. kind = "main" | "sub" | "pill".
+-- Layers (WHITE8X8): Rim (border colour), FillTop/FillBot (gradient stops), Bevel (1 px), Fuse (main+active).
+----------------------------------------------------------------------
+local TAB_KIND = {
+  main = { h = 21, hActive = 27, chamfer = 9, font = "heading", width = 96 },
+  sub  = { h = 28, hActive = 28, chamfer = 5, font = "body", width = 91 },
+  pill = { h = 28, hActive = 28, chamfer = 5, font = "body", width = 108 },
+}
+
+local function setChamfer(tex, c)
+  if tex.SetVertexOffset and c and c > 0 then
+    tex:SetVertexOffset(1, c, 0)    -- UPPER_LEFT_VERTEX
+    tex:SetVertexOffset(3, -c, 0)   -- UPPER_RIGHT_VERTEX
+  end
+end
+
+-- Vertical gradient from bottom colour to top colour (token or {r,g,b}); flat top colour if unsupported.
+local function setVGradient(tex, bottom, top)
+  local cb = type(bottom) == "string" and C[bottom] or bottom
+  local ct = type(top) == "string" and C[top] or top
+  local ok = false
+  if tex.SetGradient and CreateColor then
+    ok = pcall(tex.SetGradient, tex, "VERTICAL", CreateColor(cb[1], cb[2], cb[3], 1), CreateColor(ct[1], ct[2], ct[3], 1))
+  end
+  if not ok then tex:SetColorTexture(ct[1], ct[2], ct[3], 1) end
+end
+
+local function layoutTab(t)
+  local k = t.kindDef
+  local active = t.active
+  t:SetHeight(active and k.hActive or k.h)
+  local bw = active and 2 or 1
+  t.Rim:ClearAllPoints()
+  t.Rim:SetAllPoints(t)
+  t.FillTop:ClearAllPoints()
+  t.FillTop:SetPoint("TOPLEFT", t, "TOPLEFT", bw, -bw)
+  t.FillTop:SetPoint("BOTTOMRIGHT", t, "RIGHT", -bw, 0)
+  t.FillBot:ClearAllPoints()
+  t.FillBot:SetPoint("TOPLEFT", t, "LEFT", bw, 0)
+  t.FillBot:SetPoint("BOTTOMRIGHT", t, "BOTTOMRIGHT", -bw, bw)
+  t.Bevel:ClearAllPoints()
+  t.Bevel:SetPoint("TOPLEFT", t, "TOPLEFT", k.chamfer + bw, -bw)
+  t.Bevel:SetPoint("TOPRIGHT", t, "TOPRIGHT", -(k.chamfer + bw), -bw)
+  t.Bevel:SetHeight(1)
+  t.Underline:SetShown(active and t.kind == "main")
+  if t.Fuse then t.Fuse:SetShown(active) end
+end
+
+local function paintTab(t)
+  local active, hover = t.active, t.hover
+  local rim
+  if active then
+    rim = "trim"
+    setVGradient(t.FillTop, "tabActMid", "tabActTop")   -- top half: mid -> top stop
+    setVGradient(t.FillBot, "tabActBot", "tabActMid")   -- bottom half: bot -> mid stop
+  else
+    rim = hover and "trim" or (t.kind == "main" and "tabRimIn" or "trimQuiet")
+    local ct, cb = C.tabInTop, C.tabInBot
+    local m = { (ct[1] + cb[1]) / 2, (ct[2] + cb[2]) / 2, (ct[3] + cb[3]) / 2 }
+    setVGradient(t.FillTop, m, ct)
+    setVGradient(t.FillBot, cb, m)
+  end
+  local r = C[rim]
+  t.Rim:SetColorTexture(r[1], r[2], r[3], 1)
+  local bv = C.bevel
+  t.Bevel:SetColorTexture(bv[1], bv[2], bv[3], active and 1 or 0)
+  local label
+  if active then label = "labelActive"
+  elseif hover then label = "gold"
+  else label = (t.kind == "main") and "textMuted" or "text" end
+  W.SetColor(t.Label, label)
+  if t.Badge then t.Badge:SetActiveTab(active) end
+end
+
+function W.Tab(parent, kind, label)
+  kind = TAB_KIND[kind] and kind or "main"
+  local k = TAB_KIND[kind]
+  local t = CreateFrame("Button", nil, parent)
+  t.kind, t.kindDef, t.active, t.hover = kind, k, false, false
+  t:SetSize(k.width, k.h)
+
+  t.Rim = t:CreateTexture(nil, "BACKGROUND", nil, 0)
+  t.FillTop = t:CreateTexture(nil, "BACKGROUND", nil, 1)
+  t.FillBot = t:CreateTexture(nil, "BACKGROUND", nil, 1)
+  t.Rim:SetTexture(FLAT)
+  t.FillTop:SetTexture(FLAT)
+  t.FillBot:SetTexture(FLAT)
+  t.Bevel = t:CreateTexture(nil, "ARTWORK")
+  t.Bevel:SetTexture(FLAT)
+  t.Underline = t:CreateTexture(nil, "ARTWORK")
+  t.Underline:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 1)
+  t.Underline:SetHeight(2)
+  t.Underline:SetPoint("BOTTOMLEFT", t, "BOTTOMLEFT", k.chamfer, 0)
+  t.Underline:SetPoint("BOTTOMRIGHT", t, "BOTTOMRIGHT", -k.chamfer, 0)
+  t.Underline:Hide()
+  setChamfer(t.Rim, k.chamfer)
+  setChamfer(t.FillTop, k.chamfer)
+
+  if kind == "main" then
+    -- Fuse: 4 px strip (tabActBot) reaching 3 px below the tab, above the window NineSlice, hiding the gold frame edge.
+    local fuse = CreateFrame("Frame", nil, t)
+    local host = parent.NineSlice
+    if not host and parent.GetParent and parent:GetParent() then host = parent:GetParent().NineSlice end
+    fuse:SetFrameLevel(math.max(t:GetFrameLevel() + 1, (host and host:GetFrameLevel() or 0) + 2))
+    fuse:SetHeight(4)
+    fuse:SetPoint("BOTTOMLEFT", t, "BOTTOMLEFT", k.chamfer, -3)
+    fuse:SetPoint("BOTTOMRIGHT", t, "BOTTOMRIGHT", -k.chamfer, -3)
+    fuse.Tex = fuse:CreateTexture(nil, "ARTWORK")
+    fuse.Tex:SetAllPoints()
+    fuse.Tex:SetColorTexture(C.tabActBot[1], C.tabActBot[2], C.tabActBot[3], 1)
+    fuse:Hide()
+    t.Fuse = fuse
+  end
+
+  t.Label = t:CreateFontString(nil, "OVERLAY")
+  W.SetFontRole(t.Label, k.font)
+  t.Label:SetJustifyH("CENTER")
+  t.Label:SetWordWrap(false)
+  t.Label:SetText(label or "")
+  t.Label:SetPoint("LEFT", t, "LEFT", 8, 0)
+  t.Label:SetPoint("RIGHT", t, "RIGHT", -8, 0)
+  if kind == "main" then
+    t.Badge = W.CountBadge(t)
+    t.Badge:SetPoint("RIGHT", t, "RIGHT", -10, 0)
+  end
+
+  function t:SetText(text) self.Label:SetText(text or ""); self:Relayout() end
+  function t:GetText() return self.Label:GetText() end
+
+  -- Main tabs grow to fit label + badge (+6 px gap); the label shifts left of the badge.
+  function t:Relayout()
+    if self.kind ~= "main" then return end
+    local lw = self.Label:GetStringWidth() or 0
+    local bw = (self.Badge and self.Badge:IsShown()) and (self.Badge:GetWidth() + 6) or 0
+    self:SetWidth(math.max(96, lw + 34 + bw))
+    self.Label:ClearAllPoints()
+    self.Label:SetPoint("LEFT", self, "LEFT", 8, 0)
+    self.Label:SetPoint("RIGHT", self, "RIGHT", -(8 + bw), 0)
+  end
+
+  function t:SetActive(on)
+    self.active = on and true or false
+    layoutTab(self)
+    paintTab(self)
+    self:Relayout()
+  end
+
+  -- unseen/total (main only): badge shows total (or unseen if total absent); emphasised when unseen > 0 on an inactive tab.
+  function t:SetCount(unseen, total)
+    if not self.Badge then return end
+    local u = tonumber(unseen) or 0
+    local n = tonumber(total)
+    if n == nil or n <= 0 then n = u end
+    self.Badge:SetCount(n, u > 0 and not self.active, self.active)
+    self:Relayout()
+  end
+
+  -- Status pip (Advertise): colour token, or nil to hide.
+  function t:SetDot(token)
+    if not token then
+      if self.Pip then self.Pip:Hide() end
+      return
+    end
+    if not self.Pip then
+      self.Pip = W.Dot(self, 8)
+      self.Pip:SetPoint("TOPRIGHT", self, "TOPRIGHT", -6, -5)
+    end
+    self.Pip:SetToken(token)
+    self.Pip:Show()
+  end
+
+  t:SetScript("OnEnter", function(self) self.hover = true; paintTab(self) end)
+  t:SetScript("OnLeave", function(self) self.hover = false; paintTab(self) end)
+  layoutTab(t)
+  paintTab(t)
+  t:Relayout()
+  return t
+end
