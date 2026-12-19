@@ -188,6 +188,42 @@ function SelfTest.RunSkills()
   return out == "Lockpicking pst" and info.unresolved == 1 and not out:find("%", 1, true)
 end
 
+-- TCUI-015 C60: Routing (Parser.Category / badge) over canned lines. Pure, no WoW API.
+function SelfTest.RunRouting()
+  local P = ns.Parser
+  if not (P and P.Classify) then return false end
+  local EM = "\226\128\148"
+  local rows = {
+    { "WTS [Linen Cloth] x40", "SELLING", "WTS" },
+    { "WTB [Thorium Ore]", "BUYING", "WTB" },
+    { "WTB thorium lockbox unlock", "SERVICES", "WTB" },
+    { "LFW Blacksmith 300 " .. EM .. " Arcanite / Thorium gear, tips appreciated", "SERVICES", "LFW" },
+  }
+  for _, r in ipairs(rows) do
+    local ok, p = pcall(P.Classify, r[1])
+    if not (ok and type(p) == "table" and p.category == r[2] and p.badge == r[3]) then return false end
+  end
+  return true
+end
+
+-- TCUI-015 C60: Sources (AdSources.List) over a canned dual-profession profile. Pure, no WoW API.
+function SelfTest.RunSources()
+  local S = ns.AdSources
+  if not (S and S.List) then return false end
+  local EM = "\226\128\148"
+  local profile = { class = "ROGUE", bags = { [10] = 5 }, professions = {
+    [164] = { name = "Blacksmithing", known = { [1] = true, [2] = true }, scannedAt = 1 },
+    [333] = { name = "Enchanting", known = {}, scannedAt = 0 },
+    [182] = { name = "Herbalism", known = { [3] = true }, scannedAt = 1 },
+  } }
+  local list = S.List(profile, function() return { { label = "Pick Pocket" } } end)
+  if #list ~= 4 then return false end
+  if list[1].label ~= "Blacksmithing (2)" or list[2].label ~= "Enchanting (" .. EM .. ")" then return false end
+  if list[3].key ~= "SERVICES" or list[4].key ~= "BAGS" then return false end
+  for _, e in ipairs(list) do if e.name == "Herbalism" then return false end end
+  return true
+end
+
 local function yn(v) return v and "yes" or "no" end
 
 -- Informational, non-failing probes.
@@ -236,14 +272,17 @@ function SelfTest.Run()
   local okH, hub = pcall(SelfTest.RunHub)
   local okC, chg = pcall(SelfTest.RunChangelog)
   local okS, skl = pcall(SelfTest.RunSkills)
+  local okRt, rte = pcall(SelfTest.RunRouting)
+  local okSo, src = pcall(SelfTest.RunSources)
+  rte, src = okRt and rte or false, okSo and src or false
   rel, adv, hub, chg = okR and rel or false, okA and adv or false, okH and hub or false, okC and chg or false
   skl = okS and skl or false
   local function word(b) return b and "PASS" or "FAIL" end
-  local line = ("TradeChatUI self-test: Parser %s (%d/%d) \194\183 TTL %s \194\183 Dedup %s \194\183 Buffer %s \194\183 Relevance %s \194\183 Advertiser %s \194\183 Hub %s \194\183 Changelog %s \194\183 Skills %s"):format(
-    word(pOK), pN, pT, word(ttl), word(dedup), word(buf), word(rel), word(adv), word(hub), word(chg), word(skl))
+  local line = ("TradeChatUI self-test: Parser %s (%d/%d) \194\183 TTL %s \194\183 Dedup %s \194\183 Buffer %s \194\183 Relevance %s \194\183 Advertiser %s \194\183 Hub %s \194\183 Changelog %s \194\183 Skills %s \194\183 Routing %s \194\183 Sources %s"):format(
+    word(pOK), pN, pT, word(ttl), word(dedup), word(buf), word(rel), word(adv), word(hub), word(chg), word(skl), word(rte), word(src))
   ns.Print(line)
   for _, p in ipairs(SelfTest.Probes()) do ns.Print("  " .. p) end
-  return pOK and ttl and dedup and buf and rel and adv and hub and chg and skl, line
+  return pOK and ttl and dedup and buf and rel and adv and hub and chg and skl and rte and src, line
 end
 
 ns.commands.test = function() SelfTest.Run() end
