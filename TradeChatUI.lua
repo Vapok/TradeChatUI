@@ -160,7 +160,7 @@ ns.commands.toggle = function()
 end
 
 ----------------------------------------------------------------------
--- Options opener (stub until UI/Options.lua, chunk C22, sets ns.OptionsCategoryID)
+-- Options opener (UI/Options.lua sets ns.OptionsCategoryID)
 -- Deferred safely during combat lockdown.
 ----------------------------------------------------------------------
 local optionsPending = false
@@ -191,19 +191,60 @@ end)
 
 ns.commands.options = function() ns.OpenOptions() end
 
+-- /tcui watch <item or link>: same logic as the Watchlist page's Add button. Empty -> open the Watchlist page.
+ns.commands.watch = function(rest)
+  rest = tostring(rest or "")
+  if rest:match("^%s*$") then
+    if ns.OpenWatchlist then ns.OpenWatchlist() else ns.OpenOptions() end
+    return
+  end
+  if ns.Watchlist and ns.Watchlist.Add then
+    local _, msg = ns.Watchlist.Add(rest)
+    ns.Print(msg)
+  else
+    ns.Print("Watchlist is not available yet.")
+  end
+end
+
+-- /tcui ad: open the window on the Advertise tab.
+ns.commands.ad = function()
+  local MW = ns.MainWindow
+  if not MW then return end
+  MW.Show()
+  MW.SelectTab("ADVERTISE")
+end
+
+-- /tcui help: plain-player commands only (debug commands are intentionally unlisted).
+ns.commands.help = function()
+  local function line(cmd, desc) ns.Print("  |cffffd100" .. cmd .. "|r " .. desc) end
+  ns.Print("Commands:")
+  line("/tcui", "toggle the feed window")
+  line("/tcui options", "open settings")
+  line("/tcui ad", "open the Advertise tab")
+  line("/tcui watch <item or link>", "add to your watchlist")
+  line("/tcui test", "run the self-test")
+  line("/tcui help", "show this list")
+  -- TCUI-005 BR-5 / AC-4: help reopens the first-run tip.
+  local MW = ns.MainWindow
+  if MW then
+    if MW.Show then MW.Show() end
+    if MW.ShowTip then MW.ShowTip() end
+  end
+end
+
 -- Key binding labels (Bindings.xml is auto-loaded by the client; it must NOT be listed in the .toc)
 BINDING_HEADER_TRADECHATUI = "TradeChatUI"
 BINDING_NAME_TCUI_TOGGLE = "Toggle TradeChatUI"
 BINDING_NAME_TCUI_POST_AD = "Post Ad"
 
--- Route for the TCUI_POST_AD binding and /tcui postad (not listed in help). The binding body runs on the key press,
+-- Route for the TCUI_POST_AD binding and /tcui postad (kept out of help; it is the keybind route). The binding body runs on the key press,
 -- which IS the hardware event, so PostNow -> Sender.Send stays synchronous (TCUI-004 AC-4). Never called from a timer.
 ns.commands.postad = function()
   if ns.Advertiser and ns.Advertiser.PostNow then ns.Advertiser.PostNow() end
 end
 
 ----------------------------------------------------------------------
--- Dev-only: /tcui debug spike | channel   (NOT listed in help). AD-01 §9 Feasibility Spike S-1.
+-- Dev-only: /tcui debug spike | channel | spells   (NOT listed in help). AD-01 §9 Feasibility Spike S-1.
 -- The spike never sends to Trade; it posts to the private custom channel "tcuispike" (/join tcuispike first),
 -- through the exact production Sender path, and records echo / ADDON_ACTION_* / error text.
 ----------------------------------------------------------------------
@@ -327,8 +368,14 @@ ns.commands.debug = function(rest)
     spikeLog("/join " .. SPIKE_CHANNEL .. " then click. Echo + ADDON_ACTION_* are logged here.")
   elseif sub == "channel" then
     debugChannel()
+  elseif sub == "spells" then
+    if ns.Scanner and ns.Scanner.DebugSpells then
+      local out = ns.Scanner.DebugSpells()
+      ns.Print("debug spells (class services known):")
+      for _, l in ipairs(out or {}) do ns.Print("  " .. l) end
+    end
   else
-    ns.Print("debug: spike | channel")
+    ns.Print("debug: spike | channel | spells")
   end
 end
 

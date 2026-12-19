@@ -27,4 +27,6 @@ UI\FeedRow.lua
 UI\FeedPage.lua
 UI\TradeChatPage.lua
 UI\AdvertisePage.lua
+UI\Options.lua
+UI\Watchlist.lua
 Core\SelfTest.lua
