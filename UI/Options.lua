@@ -221,7 +221,7 @@ local function build(child)
   end
   lines:SetScript("OnEnterPressed", function(self) commitLines(self); self:ClearFocus() end)
   lines:HookScript("OnEditFocusLost", commitLines)
-  local linesLbl = W.Text(ad, "body", "Trade lines (1\226\128\19410)", "LEFT", "text")
+  local linesLbl = W.Text(ad, "body", "Trade lines (1-10)", "LEFT", "text")
   linesLbl:SetPoint("LEFT", lines, "RIGHT", 8, 0)
   rows[#rows + 1] = { refresh = function() if not lines:HasFocus() then lines:SetText(tostring(G().adDefaults.spacingLines)) end end }
   note(ad, "Key bindings: Toggle TradeChatUI and Post Ad.", 14, 106)

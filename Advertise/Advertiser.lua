@@ -75,6 +75,57 @@ function Advertiser.Guards(ctx)
   return nil
 end
 
+local function clock(sec)
+  sec = math.max(0, math.ceil(tonumber(sec) or 0))
+  return string.format("%d:%02d", math.floor(sec / 60), sec % 60)
+end
+
+-- Pure, read-only status summary for the Advertise page status well (AD-02 §5.6, F11). Guards are NOT changed.
+-- state = FSM state name; info = { reason, detail, remaining, spacingEnabled, spacingLines, tradeSince, lastOwnAge, floor, unresolved }
+-- Returns tone ("positive"|"warning"|"negative"|"textMuted"), text, key. Priority:
+-- combat, dead, channel, spacing, interval, then the skill-token warning (lowest, never blocks).
+function Advertiser.StatusLine(state, info)
+  info = info or {}
+  local EM = "\226\128\148"
+  state = state or "STOPPED"
+  if state == "STOPPED" then
+    return "textMuted", "Campaign stopped " .. EM .. " press Start campaign to arm Post Ad", "STOPPED"
+  elseif state == "FAILED" then
+    return "negative", "Last post failed " .. EM .. " click Post Ad to try again", "FAILED"
+  elseif state == "POSTING" then
+    return "warning", "Posting...", "POSTING"
+  elseif state == "BLOCKED" then
+    local r = info.reason
+    if r == "COMBAT" then return "negative", "In combat " .. EM .. " Post Ad waits until combat ends", "COMBAT" end
+    if r == "DEAD" then return "negative", "You are dead " .. EM .. " posting resumes when you are alive", "DEAD" end
+    if r == "EMPTY" then return "warning", "Ad text is empty " .. EM .. " write or load a template", "EMPTY" end
+    if r == "TOO_LONG" then return "negative", "Ad is longer than 255 visible characters", "TOO_LONG" end
+    if r ~= nil and r ~= "SPACING" then
+      return "negative", Advertiser.ReasonText(r), "CHANNEL"
+    end
+    local need, seen = info.spacingLines or 0, info.tradeSince or 0
+    if info.spacingEnabled and seen < need then
+      local more = need - seen
+      return "warning", string.format("Waiting for %d more Trade line%s (%d of %d)", more, more == 1 and "" or "s", seen, need), "SPACING"
+    end
+    local floor = info.floor or FLOOR_SECONDS
+    if info.lastOwnAge and info.lastOwnAge < floor then
+      return "warning", "Last Trade post too recent " .. EM .. " " .. clock(floor - info.lastOwnAge) .. " to go", "INTERVAL"
+    end
+    return "warning", Advertiser.ReasonText(r or "SPACING"), "SPACING"
+  end
+  -- READY / COOLING / POSTED
+  if (info.unresolved or 0) > 0 then
+    return "warning", "Skill level unknown for this ad " .. EM .. " %sl% will be left out", "SKILL"
+  end
+  if state == "COOLING" then
+    return "positive", "Cooling down " .. EM .. " next ad in " .. clock(info.remaining), "COOLING"
+  elseif state == "POSTED" then
+    return "positive", "Posted " .. EM .. " next ad in " .. clock(info.remaining), "POSTED"
+  end
+  return "positive", "All checks pass " .. EM .. " Post Ad is armed. You still click it yourself", "OK"
+end
+
 local function newState()
   return { name = "STOPPED", reason = nil, detail = nil, nextAt = nil, flashUntil = nil, lastOwnPostAt = nil, failReason = nil }
 end

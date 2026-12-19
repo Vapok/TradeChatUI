@@ -192,7 +192,10 @@ local function refreshCompose(p)
   local idx, _, name = Channel.State()
   if idx then
     p.StatusDot:SetToken("positive")
-    p.Status:SetText("Trade \194\183 " .. tostring((name or ""):gsub("^Trade%s*%-%s*", "")))
+    -- Show the channel name once (e.g. "Trade - English 51"); never prepend "Trade" (F14)
+    local label = tostring(name or "")
+    if label == "" then label = "Trade" end
+    p.Status:SetText(label)
   else
     p.StatusDot:SetToken(why == "NO_TRADE" and "warning" or "negative")
     p.Status:SetText("Trade unavailable")
@@ -273,17 +276,13 @@ local function buildPage(container)
   local function styleFilter()
     local mode = filterMode()
     for key, b in pairs(p.FilterButtons) do
-      local active = key == mode
-      W.Paint(b, active and "trim" or "bg2", active and "gold" or "line")
-      W.SetColor(b.Label, active and "badgeText" or "textMuted")
+      b:SetActive(key == mode)
     end
   end
   local prev
   for _, def in ipairs({ { "TRADE_ONLY", "Trade Only" }, { "ALL", "All" } }) do
-    local b = W.NewFrame(tb, "Button")
-    b:SetSize(92, 28)
-    b.Label = W.Text(b, "body", def[2], "CENTER")
-    b.Label:SetPoint("CENTER")
+    local b = W.Tab(tb, "pill", def[2])
+    b:SetWidth(def[1] == "ALL" and 62 or 108)
     b:SetPoint("LEFT", prev or showLabel, "RIGHT", prev and 0 or 8, 0)
     b:SetScript("OnClick", function()
       if filterMode() == def[1] then return end
@@ -317,7 +316,7 @@ local function buildPage(container)
 
   local m = CreateFrame("ScrollingMessageFrame", nil, card)
   m:SetPoint("TOPLEFT", card, "TOPLEFT", 8, -34)
-  m:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -22, 92)
+  m:SetPoint("TOPRIGHT", card, "TOPRIGHT", -22, -34)
   if _G.ChatFontNormal then m:SetFontObject(_G.ChatFontNormal) end
   m:SetJustifyH("LEFT")
   m:SetFading(false)
@@ -326,6 +325,18 @@ local function buildPage(container)
   m:SetHyperlinksEnabled(true)
   m:EnableMouseWheel(true)
   p.Messages = m
+
+  -- F5: height must be a whole multiple of the line height so the top visible line is never clipped.
+  -- Slack lands at the bottom (above the jump/compose block). 34 = header inset, 92 = bottom block.
+  local function snap()
+    local _, fh = m:GetFont()
+    local lh = math.ceil(fh or 14) + (m.GetSpacing and m:GetSpacing() or 0)
+    if lh < 1 then lh = 14 end
+    local avail = (card:GetHeight() or 0) - 34 - 92
+    m:SetHeight(math.max(lh, math.floor(avail / lh) * lh))
+  end
+  card:HookScript("OnSizeChanged", snap)
+  snap()
 
   m:SetScript("OnMouseWheel", function(self, delta)
     if IsShiftKeyDown and IsShiftKeyDown() then

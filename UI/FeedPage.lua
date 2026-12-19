@@ -103,7 +103,6 @@ end
 ----------------------------------------------------------------------
 local ICON_BUBBLE = "Interface\\ChatFrame\\UI-ChatIcon-Chat-Up"
 local ICON_ALERT = "Interface\\DialogFrame\\UI-Dialog-Icon-AlertNew"
-local ICON_SEARCH = "Interface\\Common\\UI-Searchbox-Icon"
 local ICON_NOTE = "Interface\\Icons\\INV_Misc_Note_01"
 
 local function buildEmpty(page)
@@ -135,7 +134,8 @@ local function showEmpty(page, totalOnPage, filteredCount)
   if filteredCount > 0 then e:Hide() return end
   e.Button:Hide()
   if totalOnPage > 0 then   -- listings exist but the search filters them all out (SC-3)
-    e.Icon:SetTexture(ICON_SEARCH)
+    e.Icon:SetTexture(W.TEX.search)
+    e.Icon:SetVertexColor(C.textMuted[1], C.textMuted[2], C.textMuted[3], 1)
     e.Title:SetText("No listings match \"" .. (page.searchRaw or "") .. "\"")
     e.Body:SetText("Try a different search.")
     e.Button:SetText("Clear search")
@@ -143,11 +143,13 @@ local function showEmpty(page, totalOnPage, filteredCount)
     e.Button:Show()
   elseif not inTradeChannel() then
     e.Icon:SetTexture(ICON_ALERT)
+    e.Icon:SetVertexColor(1, 1, 1, 1)
     e.Title:SetText("Trade channel not joined")
     e.Body:SetText("Trade chat only works in capital cities / trade hubs.\n"
       .. "Listings already captured stay visible until they expire.")
   elseif key == "MIGHT_BUY" then
     e.Icon:SetTexture(ICON_NOTE)
+    e.Icon:SetVertexColor(1, 1, 1, 1)
     e.Title:SetText("No matches yet")
     e.Body:SetText("Watchlist, unlearned recipes and mats show up here.")
     e.Button:SetText("Open Watchlist...")
@@ -155,6 +157,7 @@ local function showEmpty(page, totalOnPage, filteredCount)
     e.Button:Show()
   else
     e.Icon:SetTexture(ICON_BUBBLE)
+    e.Icon:SetVertexColor(1, 1, 1, 1)
     e.Title:SetText("Nothing to help with right now")
     local lines = {
       string.format("Matching WTB / LF requests appear here for %d min.", ttlMinutes()),
@@ -305,7 +308,7 @@ function FeedPage.Sync(page, mode)
   page.hasPending = pending > 0
   page.NewPill:SetShown(pending > 0)
   if pending > 0 then
-    page.NewPill:SetText(string.format("|TInterface\\Buttons\\Arrow-Up-Up:14:14|t %d new", pending))
+    page.NewPill:SetText(string.format("%d new - show", pending))
   end
   page.ClearBtn:SetShown(needle ~= "")
 
@@ -362,6 +365,17 @@ local function buildPage(container, key)
   page.Search = W.EditBox(tb, 420, 28, "Search items, senders, reasons...")
   page.Search:SetPoint("LEFT", tb, "LEFT", 0, 0)
   page.Search:SetMaxLetters(80)
+  page.Search.Icon = page.Search:CreateTexture(nil, "OVERLAY")   -- magnifier inside the box (F4)
+  page.Search.Icon:SetSize(14, 14)
+  page.Search.Icon:SetPoint("LEFT", page.Search, "LEFT", 7, 0)
+  page.Search.Icon:SetTexture(W.TEX.search)
+  page.Search.Icon:SetVertexColor(C.textMuted[1], C.textMuted[2], C.textMuted[3], 1)
+  page.Search:SetTextInsets(28, 8, 0, 0)
+  if page.Search.Placeholder then
+    page.Search.Placeholder:ClearAllPoints()
+    page.Search.Placeholder:SetPoint("LEFT", page.Search, "LEFT", 28, 0)
+    page.Search.Placeholder:SetPoint("RIGHT", page.Search, "RIGHT", -8, 0)
+  end
   page.Search:SetScript("OnEscapePressed", function(self) self:SetText(""); self:ClearFocus() end)
   page.Search:HookScript("OnTextChanged", function(self)
     local raw = self:GetText() or ""

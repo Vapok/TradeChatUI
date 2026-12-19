@@ -13,7 +13,6 @@ ns.MainWindow = MW
 local FRAME_NAME = "TradeChatUIMainFrame"
 local DEFAULT_W, DEFAULT_H = 1000, 600
 local MIN_W, MIN_H, MAX_W, MAX_H = 760, 400, 1400, 1000
-local TAB_H, TAB_H_ACTIVE = 28, 32
 
 MW.TABS = {
   { key = "CAN_HELP",   label = "I Can Help" },
@@ -36,15 +35,8 @@ local statsTicker
 ----------------------------------------------------------------------
 -- Helpers
 ----------------------------------------------------------------------
-local function version()
-  local meta = (C_AddOns and C_AddOns.GetAddOnMetadata) or rawget(_G, "GetAddOnMetadata")
-  local ok, v = pcall(meta, addonName, "Version")
-  if ok and type(v) == "string" and v ~= "" then return v end
-  return "0.1.0"
-end
-
 local function titleText()
-  return "TradeChatUI " .. W.Colorize("textMuted", "v" .. version())
+  return "TradeChatUI"   -- no version suffix (AD-02 BR-9; version lives in the Change Log)
 end
 
 local function windowDB()
@@ -69,56 +61,29 @@ end
 ----------------------------------------------------------------------
 -- Tabs
 ----------------------------------------------------------------------
-local function tabLabelText(key)
-  local def = MW.TABS[TAB_INDEX[key]]
-  local text = def.label
-  local c = tabCounts[key]
-  if c and (key == "CAN_HELP" or key == "MIGHT_BUY") then
-    if (c.unseen or 0) > 0 and key ~= activeKey then
-      text = text .. "  " .. W.Colorize("gold", c.unseen)
-    elseif (c.total or 0) > 0 then
-      text = text .. "  " .. W.Colorize("textMuted", c.total)
-    end
-  end
-  return text
-end
-
 local function refreshTab(key)
   local b = tabButtons[key]
   if not b then return end
-  local active = (key == activeKey)
-  b.Label:SetText(tabLabelText(key))
-  if active then
-    b:SetHeight(TAB_H_ACTIVE)
-    W.Paint(b, "trim", "gold")
-    W.SetColor(b.Label, "badgeText")
-  else
-    b:SetHeight(TAB_H)
-    W.Paint(b, b.hover and "bg3" or "bg2", b.hover and "trim" or "line")
-    W.SetColor(b.Label, b.hover and "text" or "textMuted")
+  b:SetActive(key == activeKey)
+  if key == "CAN_HELP" or key == "MIGHT_BUY" then
+    local c = tabCounts[key]
+    b:SetCount(c and c.unseen or 0, c and c.total or 0)
   end
-  b:SetWidth(math.max(96, b.Label:GetStringWidth() + 34))
+  b:Relayout()
 end
 
 local function buildTabs(f)
   local prev
   for _, def in ipairs(MW.TABS) do
-    local b = W.NewFrame(f, "Button")
-    b:SetHeight(TAB_H)
+    local b = W.Tab(f, "main", def.label)
     b.key = def.key
-    b.Label = W.Text(b, "heading", def.label, "CENTER")
-    b.Label:SetPoint("LEFT", b, "LEFT", 8, 0)
-    b.Label:SetPoint("RIGHT", b, "RIGHT", -8, 0)
-    b.Dot = W.Dot(b, 8)
-    b.Dot:SetPoint("TOPRIGHT", b, "TOPRIGHT", -6, -6)
-    b.Dot:Hide()
+    local nine = f.NineSlice
+    b:SetFrameLevel(((nine and nine:GetFrameLevel()) or f:GetFrameLevel()) + 2)
     if prev then
-      b:SetPoint("BOTTOMLEFT", prev, "BOTTOMRIGHT", 4, 0)
+      b:SetPoint("BOTTOMLEFT", prev, "BOTTOMRIGHT", 3, 0)
     else
       b:SetPoint("BOTTOMLEFT", f, "TOPLEFT", 70, -3)
     end
-    b:SetScript("OnEnter", function(self) self.hover = true; refreshTab(self.key) end)
-    b:SetScript("OnLeave", function(self) self.hover = false; refreshTab(self.key) end)
     b:SetScript("OnClick", function(self) MW.SelectTab(self.key) end)
     tabButtons[def.key] = b
     prev = b
@@ -184,12 +149,7 @@ end
 function MW.SetTabDot(key, visible, color)
   local b = tabButtons[key]
   if not b then return end
-  if visible then
-    b.Dot:SetToken(color or "positive")
-    b.Dot:Show()
-  else
-    b.Dot:Hide()
-  end
+  b:SetDot(visible and (color or "positive") or nil)
 end
 
 function MW.SetTabCount(key, unseen, total)
@@ -410,7 +370,6 @@ function MW.Create()
   if frame then return frame end
   local f = W.CreateChromeFrame(FRAME_NAME, UIParent, titleText())
   frame = f
-  if f.TitleLabel then f.TitleLabel:SetText(titleText()) end
   f:SetFrameStrata("DIALOG")
   f:SetFrameLevel(10)
   f:SetToplevel(true)
@@ -441,25 +400,28 @@ function MW.Create()
 
   W.AttachMedallion(f)
 
-  -- Right cluster: close (template's own, or ruby fallback) + gear
-  local close = f.CloseButton
-  if not close then
-    close = W.GlyphButton(f, "X", "primary", 24, 24)
-    close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -6)
-    close:SetScript("OnClick", function() f:Hide() end)
-    f.CloseButton = close
+  -- Title: snug against the medallion (right rim x=41, 6 px gap; AD-02 §5.2)
+  if f.TitleLabel then
+    f.TitleLabel:SetText(titleText())
+    f.TitleLabel:ClearAllPoints()
+    f.TitleLabel:SetPoint("LEFT", f, "TOPLEFT", 47, -11)
+    f.TitleLabel:SetPoint("RIGHT", f, "TOPRIGHT", -92, -11)
   end
-  local gear = W.GlyphButton(f, "", "normal", 22, 20)
-  gear:SetPoint("RIGHT", close, "LEFT", -6, 0)
-  gear.Icon = gear:CreateTexture(nil, "OVERLAY")
-  gear.Icon:SetSize(14, 14)
-  gear.Icon:SetPoint("CENTER")
-  gear.Icon:SetTexture("Interface\\Buttons\\UI-OptionsButton")
-  gear.Icon:SetVertexColor(C.textMuted[1], C.textMuted[2], C.textMuted[3], 1)
-  gear:HookScript("OnEnter", function(self) self.Icon:SetVertexColor(C.gold[1], C.gold[2], C.gold[3], 1) end)
-  gear:HookScript("OnLeave", function(self) self.Icon:SetVertexColor(C.textMuted[1], C.textMuted[2], C.textMuted[3], 1) end)
+
+  -- Header rail (right to left, centred y=-11): ruby X @ -22, gear @ -52; -78 reserved for Change Log (TCUI-009 C37)
+  if f.CloseButton and f.CloseButton.Hide then   -- hide the template's own close button
+    f.CloseButton:Hide()
+    f.CloseButton:SetAlpha(0)
+    f.CloseButton:EnableMouse(false)
+  end
+  local close = W.CloseButton(f, function() f:Hide() end)
+  close:SetFrameLevel(f:GetFrameLevel() + 20)
+  close:SetPoint("CENTER", f, "TOPRIGHT", -22, -11)
+  f.TCUIClose = close
+  local gear = W.IconButton(f, "gear", 18, "Options")
+  gear:SetFrameLevel(f:GetFrameLevel() + 20)
+  gear:SetPoint("CENTER", f, "TOPRIGHT", -52, -11)
   gear:SetScript("OnClick", function() if ns.OpenOptions then ns.OpenOptions() end end)
-  W.AttachTooltip(gear, "Options", nil, "ANCHOR_BOTTOM")
   f.OptionsButton = gear
 
   buildFooter(f)

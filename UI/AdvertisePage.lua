@@ -1,6 +1,6 @@
 -- UI/AdvertisePage.lua: "Advertise" tab (AD-01 §7.2/§8, UX §3, TCUI-004 C21).
 -- Left card "1 Build your ad" (source picker + per-character template CRUD), right card "2 Compose & post"
--- (template dropdown, edit box, live preview, N / 255 counter, repeat slider, spacing guardrail, guardrail chips),
+-- (template dropdown, edit box, live preview, N / 255 counter, repeat slider, spacing guardrail, one status well),
 -- bottom action bar (Start/Stop campaign, status, keybind hint, Post Ad).
 -- HARD RULES: the ONLY send is Advertiser.PostNow() called synchronously from the Post Ad OnClick (BR-8).
 -- SC-6 (price/tip suffix box) is CUT; SC-1 (floating "Ad Ready" pill) is deferred to v0.2. Neither exists here.
@@ -16,10 +16,10 @@ ns.AdvertisePage = AdvertisePage
 
 local MAX_VISIBLE = 255
 local SOURCE_ROWS, SOURCE_ROW_H = 4, 34
-local TEMPLATE_ROWS, TEMPLATE_ROW_H = 3, 24
+local TEMPLATE_ROWS, TEMPLATE_ROW_H = 3, 29
+local SOURCE_TOP = 68               -- first source row y (sub-tabs 34..62 + 6)
 local TIP_SUFFIX = " \226\128\148 tip appreciated"
 local EMDASH = "\226\128\148"
-local CHECK_ICON = "|TInterface\\Buttons\\UI-CheckBox-Check:14:14|t"
 local SOURCES = {
   { key = "BAGS", label = "Bag Items" },
   { key = "RECIPES", label = "Recipes" },
@@ -50,31 +50,6 @@ function AdvertisePage.FormatClock(sec)
   return string.format("%d:%02d", math.floor(sec / 60), sec % 60)
 end
 
--- ctx = { inTrade, noCombat, alive, lastOwnAge, floor, spacingEnabled, spacingLines, tradeSince, lockdown }
--- Returns an array of { key, label, token ("positive"|"warning"|"negative"), tip }.
-function AdvertisePage.Chips(ctx)
-  local chips = {}
-  local function add(key, label, token, tip) chips[#chips + 1] = { key = key, label = label, token = token, tip = tip } end
-  add("TRADE", "Trade channel", ctx.inTrade and "positive" or "negative",
-    ctx.inTrade and "You are in the Trade channel." or "Not in Trade. Enter a capital city or trade hub.")
-  add("COMBAT", "No combat", ctx.noCombat and "positive" or "negative",
-    ctx.noCombat and "You are out of combat." or "In combat. The Post Ad button waits until combat ends.")
-  add("ALIVE", "Alive", ctx.alive and "positive" or "negative",
-    ctx.alive and "You are alive." or "You are dead or a ghost. Posting resumes when you are alive.")
-  local floor = ctx.floor or 60
-  local ageOK = ctx.lastOwnAge == nil or ctx.lastOwnAge >= floor
-  add("INTERVAL", "Interval OK", ageOK and "positive" or "warning",
-    ageOK and "At least 1:00 since your last Trade post."
-      or ("Your last Trade post was too recent. " .. AdvertisePage.FormatClock(floor - ctx.lastOwnAge) .. " to go."))
-  if ctx.spacingEnabled then
-    local need, seen = ctx.spacingLines or 0, ctx.tradeSince or 0
-    local ok = seen >= need
-    add("SPACING", "Spacing " .. math.min(seen, need) .. "/" .. need, ok and "positive" or "warning",
-      "Waits for " .. need .. " other Trade lines since your last post. " .. seen .. " seen.")
-  end
-  return chips
-end
-
 -- Post Ad button model from an FSM state + info. Returns { text, enabled, look ("ready"|"idle"|"posted"|"blocked"), progress }.
 function AdvertisePage.ButtonModel(stateName, info, interval)
   info = info or {}
@@ -88,7 +63,7 @@ function AdvertisePage.ButtonModel(stateName, info, interval)
   elseif stateName == "BLOCKED" then
     return { text = "Blocked \226\128\148 " .. Advertiser.ReasonText(info.reason), enabled = false, look = "blocked" }
   elseif stateName == "POSTED" then
-    return { text = "POSTED " .. CHECK_ICON, enabled = false, look = "posted" }
+    return { text = "POSTED " .. W.InlineGlyph("check", 14, "positive"), enabled = false, look = "posted" }
   elseif stateName == "POSTING" then
     return { text = "Posting...", enabled = false, look = "idle" }
   elseif stateName == "FAILED" then
@@ -210,13 +185,13 @@ local function refreshCounter(p)
   end
 end
 
-local function chipContext()
+local function statusContext()
   local info = Advertiser.Info()
   local st = ns.Capture and (ns.Capture.Stats and ns.Capture.Stats() or ns.Capture.stats)
   local d = ns.G().adDefaults or {}
   local now = ns.Clock()
   return {
-    inTrade = Channel.InTrade(), noCombat = Channel.NotInCombat(), alive = Channel.IsAlive(),
+    state = info.state, reason = info.reason, remaining = info.remaining,
     lastOwnAge = info.lastOwnPostAt and (now - info.lastOwnPostAt) or nil,
     floor = Advertiser.FLOOR_SECONDS,
     spacingEnabled = d.spacingEnabled and true or false, spacingLines = d.spacingLines or 3,
@@ -224,36 +199,17 @@ local function chipContext()
   }
 end
 
-local function refreshChips(p)
-  local chips = AdvertisePage.Chips(chipContext())
-  local prev
-  for i = 1, math.max(#chips, #p.Chips) do
-    local pill = p.Chips[i]
-    local def = chips[i]
-    if def and not pill then
-      pill = W.Pill(p.ComposeCard, 20)
-      pill:EnableMouse(true)
-      W.AttachTooltip(pill, function() return pill.title end, function() return pill.tip end)
-      p.Chips[i] = pill
-    end
-    if pill then
-      if def then
-        pill.title, pill.tip = def.label, def.tip
-        pill:Set(def.label, def.token)
-        pill:ClearAllPoints()
-        if prev then pill:SetPoint("LEFT", prev, "RIGHT", 6, 0)
-        else pill:SetPoint("BOTTOMLEFT", p.ComposeCard, "BOTTOMLEFT", 12, 12) end
-        pill:Show()
-        prev = pill
-      else
-        pill:Hide()
-      end
-    end
+-- One status well (F11): tone + single line from the pure Advertiser.StatusLine; guard logic is untouched.
+local function refreshStatus(p)
+  local c = statusContext()
+  local tone, text, key = Advertiser.StatusLine(c.state, c)
+  if p.StatusWell then
+    local glyph = (key == "OK") and (W.InlineGlyph("check", 14, "positive") .. " ") or ""
+    p.StatusText:SetText(glyph .. text)
+    W.SetColor(p.StatusText, tone)
   end
   if p.Spacing then
-    local d = ns.G().adDefaults or {}
-    if d.spacingEnabled then
-      local c = chipContext()
+    if c.spacingEnabled then
       local seen, need = c.tradeSince, c.spacingLines
       p.SpacingStatus:SetText(seen >= need and "met" or (seen .. " of " .. need .. " seen"))
       W.SetColor(p.SpacingStatus, seen >= need and "positive" or "warning")
@@ -316,9 +272,10 @@ local function refreshTemplateWidgets(p)
   p.DropText:SetText(active and active.name or "No template")
   local rows = Advertiser.Templates.List()
   local activeId = Advertiser.Templates.ActiveId()
+  local tpl = p.tplRows or TEMPLATE_ROWS
   for i = 1, TEMPLATE_ROWS do
     local row = p.TemplateRows[i]
-    local t = rows[i]
+    local t = (i <= tpl) and rows[i] or nil
     if t then
       row.id = t.id
       row.Name:SetText(t.name)
@@ -331,17 +288,23 @@ local function refreshTemplateWidgets(p)
       row:Hide()
     end
   end
-  p.TemplateMore:SetText(#rows > TEMPLATE_ROWS and ("+" .. (#rows - TEMPLATE_ROWS) .. " more (use the dropdown)") or "")
+  if #rows > tpl then
+    p.TemplateMore:SetText(tpl == 0 and (#rows .. " templates (use the dropdown)")
+      or ("+" .. (#rows - tpl) .. " more (use the dropdown)"))
+  else
+    p.TemplateMore:SetText("")
+  end
   if #rows == 0 then p.TemplateEmpty:Show() else p.TemplateEmpty:Hide() end
 end
 
 local function refreshSource(p)
   local rows = sourceRows(sourceKey)
-  local maxOffset = math.max(0, #rows - SOURCE_ROWS)
+  local nrows = p.srcRows or SOURCE_ROWS
+  local maxOffset = math.max(0, #rows - nrows)
   if sourceOffset > maxOffset then sourceOffset = maxOffset end
   for i = 1, SOURCE_ROWS do
     local row = p.SourceRowFrames[i]
-    local d = rows[sourceOffset + i]
+    local d = (i <= nrows) and rows[sourceOffset + i] or nil
     row.data = d
     if d then
       row.Name:SetText(d.name or "")
@@ -363,11 +326,7 @@ local function refreshSource(p)
     }
     p.SourceEmpty:SetText(msg[sourceKey] or "")
   end
-  for key, b in pairs(p.SourceButtons) do
-    local on = key == sourceKey
-    W.Paint(b, on and "trim" or "bg2", on and "gold" or "line")
-    W.SetColor(b.Label, on and "badgeText" or "textMuted")
-  end
+  for key, b in pairs(p.SourceButtons) do b:SetActive(key == sourceKey) end
 end
 
 local function refreshAll(p)
@@ -376,7 +335,7 @@ local function refreshAll(p)
   refreshSource(p)
   refreshPreview(p)
   refreshCounter(p)
-  refreshChips(p)
+  refreshStatus(p)
   refreshActionBar(p)
 end
 
@@ -489,11 +448,8 @@ local function buildBuildCard(p)
   p.SourceButtons = {}
   local prev
   for _, def in ipairs(SOURCES) do
-    local b = W.NewFrame(card, "Button")
-    b:SetSize(92, 26)
-    b.Label = W.Text(b, "body", def.label, "CENTER")
-    b.Label:SetPoint("CENTER")
-    if prev then b:SetPoint("LEFT", prev, "RIGHT", 2, 0) else b:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -34) end
+    local b = W.Tab(card, "sub", def.label)
+    if prev then b:SetPoint("LEFT", prev, "RIGHT", 4, 0) else b:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -34) end
     b:SetScript("OnClick", function()
       sourceKey, sourceOffset = def.key, 0
       refreshSource(p)
@@ -505,12 +461,12 @@ local function buildBuildCard(p)
   p.SourceRowFrames = {}
   for i = 1, SOURCE_ROWS do
     local row = sourceRow(card)
-    row:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -66 - (i - 1) * SOURCE_ROW_H)
+    row:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -SOURCE_TOP - (i - 1) * SOURCE_ROW_H)
     row:SetPoint("RIGHT", card, "RIGHT", -12, 0)
     p.SourceRowFrames[i] = row
   end
   p.SourceEmpty = W.Text(card, "caption", "", "CENTER", "textMuted")
-  p.SourceEmpty:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -90)
+  p.SourceEmpty:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -(SOURCE_TOP + 24))
   p.SourceEmpty:SetPoint("RIGHT", card, "RIGHT", -12, 0)
   card:EnableMouseWheel(true)
   card:SetScript("OnMouseWheel", function(_, delta)
@@ -519,11 +475,12 @@ local function buildBuildCard(p)
   end)
 
   local tHead = W.Text(card, "label", "Saved templates (this character)", "LEFT", "textMuted")
-  tHead:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -66 - SOURCE_ROWS * SOURCE_ROW_H - 4)
+  tHead:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -SOURCE_TOP - SOURCE_ROWS * SOURCE_ROW_H - 4)
+  p.TemplateHead = tHead
   p.TemplateRows = {}
   for i = 1, TEMPLATE_ROWS do
     local row = W.NewFrame(card, "Button")
-    row:SetHeight(TEMPLATE_ROW_H - 2)
+    row:SetHeight(28)
     row:SetPoint("TOPLEFT", tHead, "BOTTOMLEFT", 0, -4 - (i - 1) * TEMPLATE_ROW_H)
     row:SetPoint("RIGHT", card, "RIGHT", -12, 0)
     row.Name = W.Text(row, "body", "", "LEFT")
@@ -547,7 +504,7 @@ local function buildBuildCard(p)
   p.TemplateMore:SetPoint("TOPLEFT", tHead, "BOTTOMLEFT", 4, -4 - TEMPLATE_ROWS * TEMPLATE_ROW_H)
 
   -- CRUD buttons (two rows pinned to the bottom)
-  p.SaveAs = W.Button(card, "Save current text as template", "normal", 376, 24)
+  p.SaveAs = W.Button(card, "Save current text as template", "normal", 376, 28)
   p.SaveAs:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 12, 10)
   p.New = W.Button(card, "New", "normal", 100, 24)
   p.New:SetPoint("BOTTOMLEFT", p.SaveAs, "TOPLEFT", 0, 4)
@@ -587,6 +544,25 @@ local function buildBuildCard(p)
     end
   end)
   W.AttachTooltip(p.Delete, "Delete template", "Click twice to confirm. Deletes the template you are editing.")
+
+  -- Adaptive rows (F15): fit source/template rows to the card height so the CRUD block never collides or clips.
+  local function relayoutBuild()
+    local h = card:GetHeight() or 0
+    if h <= 0 then return end
+    local avail = h - SOURCE_TOP - (10 + 28 + 4 + 24 + 8)
+    local src = math.max(1, math.min(SOURCE_ROWS, math.floor(avail * 0.55 / SOURCE_ROW_H)))
+    local tpl = math.max(0, math.min(TEMPLATE_ROWS, math.floor((avail - src * SOURCE_ROW_H - 22) / TEMPLATE_ROW_H)))
+    if src == p.srcRows and tpl == p.tplRows then return end
+    p.srcRows, p.tplRows = src, tpl
+    tHead:ClearAllPoints()
+    tHead:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -SOURCE_TOP - src * SOURCE_ROW_H - 4)
+    p.TemplateMore:ClearAllPoints()
+    p.TemplateMore:SetPoint("TOPLEFT", tHead, "BOTTOMLEFT", 4, -4 - tpl * TEMPLATE_ROW_H)
+    refreshSource(p)
+    refreshTemplateWidgets(p)
+  end
+  card:HookScript("OnSizeChanged", relayoutBuild)
+  p.RelayoutBuild = relayoutBuild
 end
 
 local function openTemplateMenu(p)
@@ -693,7 +669,7 @@ local function buildComposeCard(p)
     if id then T.Save(id, text)
     elseif Util.Trim(text) ~= "" then T.New("Ad", text) end
     if Advertiser.IsRunning() then Advertiser.Check() end
-    refreshPreview(p); refreshCounter(p); refreshChips(p); refreshActionBar(p)
+    refreshPreview(p); refreshCounter(p); refreshStatus(p); refreshActionBar(p)
     refreshTemplateWidgets(p)
   end)
   editBox = box
@@ -757,7 +733,7 @@ local function buildComposeCard(p)
   p.Spacing = W.Checkbox(card, "Wait for", function(on)
     ns.DB.Set("adDefaults.spacingEnabled", on)
     if Advertiser.IsRunning() then Advertiser.Check() end
-    refreshChips(p); refreshActionBar(p)
+    refreshStatus(p); refreshActionBar(p)
   end)
   p.Spacing:SetPoint("TOPLEFT", p.Bar, "BOTTOMLEFT", 0, -46)
   p.SpacingN = W.EditBox(card, 36, 22)
@@ -770,7 +746,7 @@ local function buildComposeCard(p)
     ns.DB.Set("adDefaults.spacingLines", v)
     self:SetText(tostring((ns.G().adDefaults or {}).spacingLines or 3))
     if Advertiser.IsRunning() then Advertiser.Check() end
-    refreshChips(p); refreshActionBar(p)
+    refreshStatus(p); refreshActionBar(p)
   end)
   local tl = W.Text(card, "body", "Trade lines since my last post", "LEFT")
   tl:SetPoint("LEFT", p.SpacingN, "RIGHT", 6, 0)
@@ -778,7 +754,17 @@ local function buildComposeCard(p)
   p.SpacingStatus:SetPoint("LEFT", tl, "RIGHT", 10, 0)
   W.AttachTooltip(p.Spacing, "Spacing guardrail", "Hold the ad until other players have posted this many Trade lines since your last post (1 to 10).")
 
-  p.Chips = {}
+  -- single status well (F11): replaces the Guardrails chip row
+  local well = W.NewFrame(card)
+  W.Paint(well, "bg0", "line")
+  well:SetHeight(30)
+  well:SetPoint("TOPLEFT", p.Spacing, "BOTTOMLEFT", 0, -10)
+  well:SetPoint("RIGHT", card, "RIGHT", -12, 0)
+  p.StatusWell = well
+  p.StatusText = W.Text(well, "body", "", "LEFT")
+  p.StatusText:SetPoint("LEFT", well, "LEFT", 10, 0)
+  p.StatusText:SetPoint("RIGHT", well, "RIGHT", -10, 0)
+  p.StatusText:SetWordWrap(false)
   p.Save:SetScript("OnClick", function()
     local T = Advertiser.Templates
     local id = T.ActiveId()
@@ -864,12 +850,13 @@ local function buildPage(container)
     p.Spacing:SetChecked((ns.G().adDefaults or {}).spacingEnabled and true or false)
     p.SpacingN:SetText(tostring((ns.G().adDefaults or {}).spacingLines or 3))
     local _, chan = Channel.Cached()
-    p.RightText:SetText(chan and ("Trade \194\183 " .. tostring(chan)) or "Trade")
+    p.RightText:SetText(chan and tostring(chan) or "Trade")
     loadActiveIntoBox()
+    if p.RelayoutBuild then p.RelayoutBuild() end
     refreshAll(p)
     if C_Timer and C_Timer.NewTicker and not ticker then
       ticker = C_Timer.NewTicker(1, function()
-        if p:IsVisible() then refreshChips(p); refreshActionBar(p) end
+        if p:IsVisible() then refreshStatus(p); refreshActionBar(p) end
       end)
     end
   end
@@ -887,7 +874,7 @@ end
 ns.Bus:Register("TCUI_AD_STATE", AdvertisePage, function(name, info)
   if name == "FAILED" then lastFail = info and info.failReason
   elseif name == "POSTED" or name == "STOPPED" then lastFail = nil end
-  if page and page:IsVisible() then refreshActionBar(page); refreshChips(page) end
+  if page and page:IsVisible() then refreshActionBar(page); refreshStatus(page) end
 end)
 ns.Bus:Register("TCUI_AD_TEMPLATES", AdvertisePage, function(kind)
   if not (page and page:IsVisible()) then return end
@@ -895,10 +882,10 @@ ns.Bus:Register("TCUI_AD_TEMPLATES", AdvertisePage, function(kind)
   refreshTemplateWidgets(page); refreshSource(page)
 end)
 ns.Bus:Register("TCUI_CHANNEL_STATE", AdvertisePage, function()
-  if page and page:IsVisible() then refreshChips(page); refreshPreview(page) end
+  if page and page:IsVisible() then refreshStatus(page); refreshPreview(page) end
 end)
 ns.Bus:Register("TCUI_CHAT_LINE", AdvertisePage, function()
-  if page and page:IsVisible() then refreshChips(page) end
+  if page and page:IsVisible() then refreshStatus(page) end
 end)
 ns.Bus:Register("TCUI_PROFILE_CHANGED", AdvertisePage, function()
   if page and page:IsVisible() then refreshSource(page) end

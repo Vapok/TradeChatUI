@@ -93,31 +93,41 @@ local function zoneName()
   return ""
 end
 
+local tipOpen = false      -- true while W.Tooltip is open for our button
+
+-- Opaque W.Tooltip (F10/AC-9): solid #0B0806 backdrop, never the semi-transparent GameTooltip.
 local function fillTooltip()
-  local tt = rawget(_G, "GameTooltip")
-  if not tt then return end
-  tt:ClearLines()
-  tt:AddLine("TradeChatUI", 1, 0.82, 0.29)
+  local W, tt = ns.W, ns.W and ns.W.Tooltip
+  if not (button and tt) then return end
+  tt:Open(button, "RIGHT")
+  tipOpen = true
+  local C = W.C
+  tt:AddLine("TradeChatUI", "gold")
   local s = lastState
   if s.status == "TRADE_AVAILABLE" then
     local z = zoneName()
-    tt:AddLine("|cff4cd964\226\151\143|r Trade available" .. (z ~= "" and (" \226\128\148 " .. z) or ""), 0.3, 0.85, 0.39)
+    tt:AddLine(W.InlineGlyph("pip", 10, C.positive[1], C.positive[2], C.positive[3]) .. " Trade available"
+      .. (z ~= "" and (" \226\128\148 " .. z) or ""), "positive")
   elseif s.status == "TRADE_NOT_JOINED" then
-    tt:AddLine("|cffe6a23c\226\151\143|r Trade not joined (in city)", 0.9, 0.64, 0.24)
-    tt:AddLine("Use /join Trade or the chat channel list", 0.6, 0.6, 0.6, true)
+    tt:AddLine(W.InlineGlyph("pip", 10, C.warning[1], C.warning[2], C.warning[3]) .. " Trade not joined (in city)", "warning")
+    tt:AddLine("Use /join Trade or the chat channel list", "textMuted", true)
   end
   if type(cueBadge) == "number" or type(cueBadge) == "string" then
-    tt:AddLine(tostring(cueBadge) .. " unseen matches", 1, 1, 1)
+    tt:AddLine(tostring(cueBadge) .. " unseen matches", "text")
   end
-  if cueGlow then tt:AddLine("Ad READY \226\128\148 open window to post", 1, 0.82, 0.29) end
-  tt:AddLine("Left-click: Toggle window", 0.6, 0.6, 0.6)
-  tt:AddLine("Right-click: Options", 0.6, 0.6, 0.6)
-  tt:Show()
+  if cueGlow then tt:AddLine("Ad READY \226\128\148 open window to post", "gold") end
+  tt:AddLine("Left-click: Toggle window", "textMuted")
+  tt:AddLine("Right-click: Options", "textMuted")
+end
+
+local function closeTooltip()
+  tipOpen = false
+  local tt = ns.W and ns.W.Tooltip
+  if tt then tt:Close() end
 end
 
 local function refreshTooltip()
-  local tt = rawget(_G, "GameTooltip")
-  if button and tt and tt.IsOwned and tt:IsOwned(button) then fillTooltip() end
+  if button and tipOpen then fillTooltip() end
 end
 
 ----------------------------------------------------------------------
@@ -372,16 +382,8 @@ function Launcher.Create()
       if ns.MainWindow and ns.MainWindow.Toggle then ns.MainWindow.Toggle() end
     end
   end)
-  b:SetScript("OnEnter", function(self)
-    local tt = rawget(_G, "GameTooltip")
-    if not tt then return end
-    tt:SetOwner(self, "ANCHOR_RIGHT")
-    fillTooltip()
-  end)
-  b:SetScript("OnLeave", function()
-    local tt = rawget(_G, "GameTooltip")
-    if tt then tt:Hide() end
-  end)
+  b:SetScript("OnEnter", function() fillTooltip() end)
+  b:SetScript("OnLeave", closeTooltip)
 
   b:Hide()
   button = b
