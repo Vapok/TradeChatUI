@@ -154,5 +154,42 @@ function ns.Dispatch(msg)
   end
 end
 
+-- Default command: toggle the main window (UI/MainWindow.lua)
+ns.commands.toggle = function()
+  if ns.MainWindow then ns.MainWindow.Toggle() end
+end
+
+----------------------------------------------------------------------
+-- Options opener (stub until UI/Options.lua, chunk C22, sets ns.OptionsCategoryID)
+-- Deferred safely during combat lockdown.
+----------------------------------------------------------------------
+local optionsPending = false
+
+function ns.OpenOptions()
+  if InCombatLockdown and InCombatLockdown() then
+    if not optionsPending then
+      optionsPending = true
+      ns.Print("Options will open when combat ends.")
+    end
+    return false
+  end
+  local id = ns.OptionsCategoryID
+  if not id or not (Settings and Settings.OpenToCategory) then
+    ns.Print("Options are not available yet.")
+    return false
+  end
+  Settings.OpenToCategory(id)
+  return true
+end
+
+ns.RegisterWoWEvent("PLAYER_REGEN_ENABLED", function()
+  if optionsPending then
+    optionsPending = false
+    ns.OpenOptions()
+  end
+end)
+
+ns.commands.options = function() ns.OpenOptions() end
+
 SLASH_TRADECHATUI1 = "/tcui"
 SlashCmdList.TRADECHATUI = function(msg) ns.Dispatch(msg) end
