@@ -18,6 +18,7 @@ Engine\RawBuffer.lua
 Engine\Channel.lua
 Engine\Sender.lua
 Engine\Capture.lua
+Engine\Hub.lua
 Profile\Relevance.lua
 Profile\Scanner.lua
 Advertise\Advertiser.lua
