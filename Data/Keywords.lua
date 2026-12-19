@@ -4,6 +4,9 @@ local addonName, ns = ...
 local Keywords = {}
 ns.Keywords = Keywords
 
+-- Base channel names treated as Trade (AD-01 §5.4).
+Keywords.TRADE_BASE_NAMES = { "trade" }
+
 -- Intent tokens. All matched on word boundaries against the lowercased plain text.
 Keywords.WTS = { "wts", "selling", "sell", "for sale", "lf buyer", "lf buyers" }
 Keywords.WTB = { "wtb", "buying", "buy" }

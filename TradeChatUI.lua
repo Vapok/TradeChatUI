@@ -155,5 +155,4 @@ function ns.Dispatch(msg)
 end
 
 SLASH_TRADECHATUI1 = "/tcui"
-SlashCmdList = SlashCmdList or {}
 SlashCmdList.TRADECHATUI = function(msg) ns.Dispatch(msg) end

@@ -63,6 +63,8 @@ end
 
 -- Joins UnitName-style returns ("First", "Last") into "First Last"; secret/non-string parts skipped.
 function Names.FromUnit(first, last)
+  -- Secret first name -> "" (matches Guildy); never return a partial name.
+  if ns.IsSecret and ns.IsSecret(first) then return "" end
   local parts = {}
   if isString(first) and first ~= "" then parts[#parts + 1] = first end
   if isString(last) and last ~= "" then parts[#parts + 1] = last end
