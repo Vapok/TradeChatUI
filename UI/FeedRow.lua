@@ -34,6 +34,8 @@ local REASONS = {
                     why = "Your profession can learn this recipe, but you have not learned it yet." },
   MAT           = { label = "Profession Mat",    token = "reasonMat",
                     why = "A crafting material for one of your professions." },
+  PROFESSION    = { label = "Your profession",   token = "reasonKnownRecipe",
+                    why = "Someone is asking for a profession you have." },
   CLASS_ITEM    = { label = "Class Item",        token = "reasonClassItem",
                     why = "Gear your class and level can use." },
 }
