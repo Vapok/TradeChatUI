@@ -224,6 +224,12 @@ ns.commands.help = function()
   line("/tcui watch <item or link>", "add to your watchlist")
   line("/tcui test", "run the self-test")
   line("/tcui help", "show this list")
+  -- TCUI-005 BR-5 / AC-4: help reopens the first-run tip.
+  local MW = ns.MainWindow
+  if MW then
+    if MW.Show then MW.Show() end
+    if MW.ShowTip then MW.ShowTip() end
+  end
 end
 
 -- Key binding labels (Bindings.xml is auto-loaded by the client; it must NOT be listed in the .toc)

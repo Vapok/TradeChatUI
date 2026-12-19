@@ -92,6 +92,7 @@ local function openKeyBindings()
   local S = rawget(_G, "Settings")
   local id = S and S.KEYBINDINGS_CATEGORY_ID
   if S and S.OpenToCategory and id then
+    if pcall(S.OpenToCategory, id, rawget(_G, "BINDING_HEADER_TRADECHATUI")) then return end
     if pcall(S.OpenToCategory, id) then return end
   end
   local panel = rawget(_G, "SettingsPanel")
