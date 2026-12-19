@@ -1,4 +1,4 @@
--- UI/MainWindow.lua: main window shell (AD-01 §7.2, UX §2).
+-- UI/MainWindow.lua: main window shell (AD-01 sec 7.2, UX sec 2).
 -- One named frame (TradeChatUIMainFrame), unified 5-tab strip, shared footer, first-run tip.
 -- Pages plug in through MainWindow.RegisterPage(key, builder) so FeedPage / TradeChatPage / AdvertisePage
 -- never require changes here. Persists position, size and active tab ONLY (SC-9).
@@ -63,6 +63,10 @@ end
 ----------------------------------------------------------------------
 -- Tabs
 ----------------------------------------------------------------------
+local tabStrip      -- unnamed bottom-tab holder
+local atlasTabs = false
+local relayoutTabs
+
 local function refreshTab(key)
   local b = tabButtons[key]
   if not b then return end
@@ -71,25 +75,180 @@ local function refreshTab(key)
     local c = tabCounts[key]
     b:SetCount(c and c.unseen or 0, c and c.total or 0)
   end
-  b:Relayout()
+  relayoutTabs()
+end
+
+-- Deterministic width / label centring (AD-03 sec 4.2): pure function of label width + badge/pip slot.
+relayoutTabs = function()
+  local prev
+  for _, def in ipairs(MW.TABS) do
+    local t = tabButtons[def.key]
+    if t then
+      local badge, pip = t.Badge, t.Dot
+      local slot = (badge and badge:IsShown() and (badge:GetWidth() + 6)) or (pip and pip:IsShown() and 14) or 0
+      if atlasTabs then
+        local labelW = t.Text:GetStringWidth() or 0
+        t:SetWidth(math.max(78, math.ceil(labelW + 36 + slot)))
+        t.Text:ClearAllPoints()
+        t.Text:SetPoint("CENTER", t, "CENTER", -slot / 2, t.active and 0 or -2)
+        t:ClearAllPoints()
+        if prev then t:SetPoint("TOPLEFT", prev, "TOPRIGHT", 3, 0)
+        else t:SetPoint("TOPLEFT", tabStrip, "TOPLEFT", 0, 0) end
+      else
+        t:SetWidth(math.max(110, (t.Label:GetStringWidth() or 0) + 24 + slot))
+        t.Label:ClearAllPoints()
+        t.Label:SetPoint("CENTER", t, "CENTER", -slot / 2, 0)
+      end
+      prev = t
+    end
+  end
+end
+
+local function tabMethods(t)
+  function t:SetCount(unseen, total)
+    local u = tonumber(unseen) or 0
+    local n = tonumber(total)
+    if n == nil or n <= 0 then n = u end
+    self.Badge:SetCount(n, u > 0 and not self.active, self.active)
+    relayoutTabs()
+  end
+  function t:SetDot(token)
+    if not token then
+      if self.Dot then self.Dot:Hide() end
+    else
+      if not self.Dot then
+        self.Dot = W.Dot(self, 8)
+        if self.Text then self.Dot:SetPoint("LEFT", self.Text, "RIGHT", 6, 0)
+        else self.Dot:SetPoint("RIGHT", self, "RIGHT", -8, 0) end
+      end
+      self.Dot:SetToken(token)
+      self.Dot:Show()
+    end
+    relayoutTabs()
+  end
+end
+
+local function atlasSize(name, dw, dh)
+  local ct = rawget(_G, "C_Texture")
+  if ct and ct.GetAtlasInfo then
+    local ok, info = pcall(ct.GetAtlasInfo, name)
+    if ok and type(info) == "table" and info.width and info.height then return info.width, info.height end
+  end
+  return dw, dh
+end
+
+local function hasAtlas(strip)
+  local ct = rawget(_G, "C_Texture")
+  if not (ct and ct.GetAtlasInfo) then return false end
+  local ok, info = pcall(ct.GetAtlasInfo, "uiframe-tab-left")
+  if not (ok and info) then return false end
+  local probe = strip:CreateTexture(nil, "BACKGROUND")
+  local can = type(probe.SetAtlas) == "function"
+  probe:Hide()
+  return can
+end
+
+-- 3-piece atlas group: endcaps at native atlas size, tiled centre between them.
+local function makeGroup(t, left, right, center, dw, dh, drop)
+  local g = {}
+  local lw, lh = atlasSize(left, dw, dh)
+  local rw, rh = atlasSize(right, dw, dh)
+  g.L = t:CreateTexture(nil, "BACKGROUND")
+  g.L:SetAtlas(left)
+  g.L:SetSize(lw, lh)
+  g.L:SetPoint("TOPLEFT", t, "TOPLEFT", 0, drop)
+  g.R = t:CreateTexture(nil, "BACKGROUND")
+  g.R:SetAtlas(right)
+  g.R:SetSize(rw, rh)
+  g.R:SetPoint("TOPRIGHT", t, "TOPRIGHT", 0, drop)
+  g.C = t:CreateTexture(nil, "BACKGROUND")
+  g.C:SetAtlas(center)
+  g.C:SetHorizTile(true)
+  g.C:SetPoint("TOPLEFT", g.L, "TOPRIGHT", 0, 0)
+  g.C:SetPoint("BOTTOMRIGHT", g.R, "BOTTOMLEFT", 0, 0)
+  function g:Show(on)
+    self.L:SetShown(on)
+    self.R:SetShown(on)
+    self.C:SetShown(on)
+  end
+  return g
+end
+
+local function buildAtlasTabs(strip)
+  if not hasAtlas(strip) then return false end
+  for i, def in ipairs(MW.TABS) do
+    local t = CreateFrame("Button", nil, strip)
+    t:SetHeight(32)
+    t:SetID(i)
+    t.key = def.key
+    t.Off = makeGroup(t, "uiframe-tab-left", "uiframe-tab-right", "_uiframe-tab-center", 16, 32, -3)
+    t.On = makeGroup(t, "uiframe-activetab-left", "uiframe-activetab-right", "_uiframe-activetab-center", 16, 36, 2)
+    t.Hi = t:CreateTexture(nil, "HIGHLIGHT")
+    t.Hi:SetAtlas("_uiframe-tab-center")
+    t.Hi:SetBlendMode("ADD")
+    t.Hi:SetAlpha(0.4)
+    t.Hi:SetPoint("TOPLEFT", t, "TOPLEFT", 4, -4)
+    t.Hi:SetPoint("BOTTOMRIGHT", t, "BOTTOMRIGHT", -4, 4)
+    t.Text = t:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    t.Text:SetText(def.label)
+    t.Badge = W.CountBadge(t)
+    t.Badge:SetPoint("LEFT", t.Text, "RIGHT", 6, 0)
+    tabMethods(t)
+    function t:SetActive(on)
+      self.active = on and true or false
+      self.Badge:SetActiveTab(self.active)
+      self.On:Show(self.active)
+      self.Off:Show(not self.active)
+      self.Text:SetFontObject(self.active and GameFontHighlight or GameFontNormal)
+    end
+    t:SetScript("OnClick", function(self) MW.SelectTab(self.key) end)
+    t:SetActive(false)
+    tabButtons[def.key] = t
+  end
+  atlasTabs = true
+  return true
+end
+
+local function buildFallbackTabs(strip)
+  local prev
+  for _, def in ipairs(MW.TABS) do
+    local t = W.Button(strip, def.label, "normal", 110, 26)
+    t.key = def.key
+    t.Badge = W.CountBadge(t)
+    t.Badge:SetPoint("RIGHT", t, "RIGHT", -6, 0)
+    t.Sel = t:CreateTexture(nil, "OVERLAY")
+    t.Sel:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 1)
+    t.Sel:SetHeight(2)
+    t.Sel:SetPoint("BOTTOMLEFT", t, "BOTTOMLEFT", 0, 0)
+    t.Sel:SetPoint("BOTTOMRIGHT", t, "BOTTOMRIGHT", 0, 0)
+    t.Sel:Hide()
+    tabMethods(t)
+    function t:SetActive(on)
+      self.active = on and true or false
+      self.Sel:SetShown(self.active)
+      self.Badge:SetActiveTab(self.active)
+    end
+    t:SetScript("OnClick", function(self) MW.SelectTab(self.key) end)
+    if prev then t:SetPoint("TOPLEFT", prev, "TOPRIGHT", 3, 0)
+    else t:SetPoint("TOPLEFT", strip, "TOPLEFT", 0, 0) end
+    tabButtons[def.key] = t
+    prev = t
+  end
 end
 
 local function buildTabs(f)
-  local prev
-  for _, def in ipairs(MW.TABS) do
-    local b = W.Tab(f, "main", def.label)
-    b.key = def.key
-    local nine = f.NineSlice
-    b:SetFrameLevel(((nine and nine:GetFrameLevel()) or f:GetFrameLevel()) + 2)
-    if prev then
-      b:SetPoint("BOTTOMLEFT", prev, "BOTTOMRIGHT", 3, 0)
-    else
-      b:SetPoint("BOTTOMLEFT", f, "TOPLEFT", 70, -3)
-    end
-    b:SetScript("OnClick", function(self) MW.SelectTab(self.key) end)
-    tabButtons[def.key] = b
-    prev = b
+  local strip = CreateFrame("Frame", nil, f)
+  strip:SetFrameLevel(((f.NineSlice and f.NineSlice:GetFrameLevel()) or f:GetFrameLevel()) + 1)
+  strip:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 12, 2)
+  strip:SetSize(1, 1)
+  tabStrip = strip
+  local ok = pcall(buildAtlasTabs, strip) and atlasTabs
+  if not ok then
+    for k, t in pairs(tabButtons) do t:Hide(); tabButtons[k] = nil end
+    atlasTabs = false
+    buildFallbackTabs(strip)
   end
+  relayoutTabs()
 end
 
 ----------------------------------------------------------------------
@@ -159,7 +318,7 @@ function MW.SetTabCount(key, unseen, total)
   refreshTab(key)
 end
 
--- Badge n = All count in ALL mode, Relevant count in RELEVANT mode; gold when unseen relevant rows exist (AD-03 §3.4).
+-- Badge n = All count in ALL mode, Relevant count in RELEVANT mode; gold when unseen relevant rows exist (AD-03 sec 3.4).
 function MW.UpdateTabCounts()
   if not (ns.Store and ns.Store.TabCounts) then return end
   local counts = ns.Store.TabCounts()
@@ -176,14 +335,24 @@ end
 ----------------------------------------------------------------------
 -- Footer: stats (SC-7) + suppression + ad strip
 ----------------------------------------------------------------------
-local function statCell(parent, caption, anchor, x, width, tip)
+local STAT_CAPTIONS = {
+  Seen = { "TRADE LINES SEEN", "LINES SEEN" },
+  Dropped = { "CHATTER DROPPED", "DROPPED" },
+  Captured = { "CAPTURED (ALL)", "CAPTURED" },
+  Matches = { "YOUR MATCHES", "MATCHES" },
+}
+local STAT_ORDER = { "Seen", "Dropped", "Captured", "Matches" }
+local CAP_NUDGE_Y = 0
+local footerCompact = false
+
+-- Holder = exact two-line ink box (caption on top, value on bottom); sized in layoutFooter.
+local function statCell(parent, caption, tip)
   local cell = CreateFrame("Frame", nil, parent)
-  cell:SetSize(width, 34)
-  cell:SetPoint("LEFT", anchor, anchor == parent and "LEFT" or "RIGHT", x, 0)
+  cell:SetSize(60, 24)
   cell.Caption = W.Text(cell, "label", caption, "LEFT", "textMuted")
-  cell.Caption:SetPoint("TOPLEFT", cell, "TOPLEFT", 0, -2)
+  cell.Caption:SetPoint("TOPLEFT", cell, "TOPLEFT", 0, 0)
   cell.Value = W.Text(cell, "body", "0", "LEFT")
-  cell.Value:SetPoint("TOPLEFT", cell.Caption, "BOTTOMLEFT", 0, -2)
+  cell.Value:SetPoint("BOTTOMLEFT", cell, "BOTTOMLEFT", 0, 0)
   cell:EnableMouse(true)
   W.AttachTooltip(cell, caption, tip)
   return cell
@@ -233,6 +402,7 @@ local function applyAdStrip()
     normalBtn:SetText("Start in Advertise"); normalBtn:Enable()
   end
   if state ~= "cooling" and state ~= "blocked" and state ~= "ready" then normalBtn:Enable() end
+  MW.FitAdStatus()
 end
 
 -- state: "stopped" | "cooling" | "ready" | "blocked"; info = { clock?, reason?, buttonText?, onClick? }
@@ -290,6 +460,65 @@ local function syncSuppressBox()
   end
 end
 
+-- Re-measure and place every footer child on the one midline (all anchors LEFT/RIGHT/CENTER at y = 0).
+local function layoutFooter(ft)
+  local compact = (ft:GetWidth() or 0) < 900
+  footerCompact = compact
+  local x = 12
+  local lastSepX = x
+  for i, key in ipairs(STAT_ORDER) do
+    local h = ft[key]
+    h.Caption:SetText(STAT_CAPTIONS[key][compact and 2 or 1])
+    ft.Measure:SetText(key == "Dropped" and "99,999 (100%)" or "99,999")
+    local w = math.ceil(math.max(h.Caption:GetStringWidth() or 0, ft.Measure:GetStringWidth() or 0))
+    h:SetWidth(w)
+    h:SetHeight(math.ceil(h.Caption:GetStringHeight() or 0) + 2 + math.ceil(ft.Measure:GetStringHeight() or 0))
+    h:ClearAllPoints()
+    h:SetPoint("LEFT", ft, "LEFT", x, 0)
+    x = x + w
+    lastSepX = x + 11
+    local sep = ft.Seps[i]
+    sep:ClearAllPoints()
+    sep:SetPoint("CENTER", ft, "LEFT", lastSepX, 0)
+    x = x + 22
+  end
+  ft.Suppress:ClearAllPoints()
+  ft.Suppress:SetPoint("LEFT", ft, "LEFT", lastSepX + 22, 0)
+  local lw = (ft.Suppress.Label and ft.Suppress.Label:GetStringWidth()) or 0
+  ft.CheckRight = lastSepX + 22 + 17 + 6 + lw
+  MW.FitAdStatus()
+end
+
+-- Ad status text/dot/buttons: normal strip, compact (hidden), or Advertise-tab "Campaign" mode (Gate 1 G-3a).
+function MW.FitAdStatus()
+  local ft = frame and frame.Footer
+  if not (ft and ft.AdText) then return end
+  local text, dot = ft.AdText, ft.AdDot
+  local running = adStripState ~= "stopped"
+  text:ClearAllPoints()
+  if activeKey == "ADVERTISE" then
+    ft.AdButton:Hide(); ft.AdReadyButton:Hide()
+    text:SetPoint("RIGHT", ft, "RIGHT", -14, CAP_NUDGE_Y)
+    text:SetText(running and "Campaign running" or "Campaign stopped")
+    W.SetColor(text, running and "positive" or "textMuted")
+    if running then dot:SetToken("positive") end
+    text:SetShown(true)
+    dot:SetShown(running)
+  else
+    text:SetPoint("RIGHT", ft.AdButton, "LEFT", -10, CAP_NUDGE_Y)
+    ft.AdButton:SetShown(adStripState ~= "ready")
+    ft.AdReadyButton:SetShown(adStripState == "ready")
+    text:SetShown(not footerCompact)
+    dot:SetShown(not footerCompact and running)
+  end
+  text:SetWidth(0)
+  if text:IsShown() and activeKey ~= "ADVERTISE" then
+    local buttonLeft = (ft:GetWidth() or 0) - 10 - 128
+    local available = buttonLeft - 10 - ((ft.CheckRight or 0) + 16) - 14
+    if available > 0 and (text:GetStringWidth() or 0) > available then text:SetWidth(available) end
+  end
+end
+
 local function buildFooter(f)
   local ft = W.Card(f.Content)
   ft:SetHeight(46)
@@ -297,40 +526,46 @@ local function buildFooter(f)
   ft:SetPoint("BOTTOMRIGHT", f.Content, "BOTTOMRIGHT", 0, 0)
   f.Footer = ft
 
-  local pad = CreateFrame("Frame", nil, ft)
-  pad:SetSize(1, 1)
-  pad:SetPoint("LEFT", ft, "LEFT", 12, 0)
-  ft.Seen = statCell(ft, "TRADE LINES SEEN", pad, 0, 120,
-    "Trade channel lines captured this session.")
-  ft.Dropped = statCell(ft, "CHATTER DROPPED", ft.Seen, 6, 120,
+  ft.Measure = W.Text(ft, "body", "99,999", "LEFT")
+  ft.Measure:Hide()
+  ft.Seen = statCell(ft, STAT_CAPTIONS.Seen[1], "Trade channel lines captured this session.")
+  ft.Dropped = statCell(ft, STAT_CAPTIONS.Dropped[1],
     "Conversation lines kept out of the listing feed (they remain in the Trade Chat tab).")
-  ft.Captured = statCell(ft, "CAPTURED (ALL)", ft.Dropped, 6, 110,
+  ft.Captured = statCell(ft, STAT_CAPTIONS.Captured[1],
     "Trade listings seen from all players within the listing lifetime (snoozed senders excluded). Click to open Trade Chat.")
   ft.Captured:SetScript("OnMouseUp", function() MW.SelectTab("TRADE_CHAT") end)
-  ft.Matches = statCell(ft, "YOUR MATCHES", ft.Captured, 6, 100,
+  ft.Matches = statCell(ft, STAT_CAPTIONS.Matches[1],
     "Captured listings that match you (professions, class services, recipes, bag items, watchlist). The Relevant filter on Selling, Buying and Services shows only these.")
+
+  ft.Seps = {}
+  for i = 1, 4 do
+    local t = ft:CreateTexture(nil, "ARTWORK")
+    t:SetColorTexture(C.rule[1], C.rule[2], C.rule[3], 1)
+    t:SetSize(1, 28)
+    ft.Seps[i] = t
+  end
 
   ft.Suppress = W.Checkbox(ft, "Hide Trade in chat windows", function(on)
     ns.DB.Set("suppressNativeTrade", on)
   end)
-  ft.Suppress:SetPoint("LEFT", ft.Matches, "RIGHT", 20, 0)
   W.AttachTooltip(ft.Suppress, "Hide Trade in chat windows",
     "Trade lines are hidden in default chat frames. TradeChatUI still captures everything. Untick to restore.")
 
   -- Ad strip (wired by TCUI-004 through MW.SetAdStrip)
-  ft.AdButton = W.Button(ft, "Start in Advertise", "normal", 128, 26)
+  ft.AdButton = W.Button(ft, "Start in Advertise", "normal", 128, 30)
   ft.AdButton:SetPoint("RIGHT", ft, "RIGHT", -10, 0)
   ft.AdButton:SetScript("OnClick", adClick)
-  ft.AdReadyButton = W.Button(ft, "Post Ad", "ready", 128, 26)
+  ft.AdReadyButton = W.Button(ft, "Post Ad", "ready", 128, 30)
   ft.AdReadyButton:SetPoint("RIGHT", ft, "RIGHT", -10, 0)
   ft.AdReadyButton:SetScript("OnClick", adClick)
   ft.AdReadyButton:Hide()
   ft.AdText = W.Text(ft, "caption", "", "RIGHT")
-  ft.AdText:SetPoint("RIGHT", ft.AdButton, "LEFT", -8, 0)
-  ft.AdText:SetWidth(150)
+  ft.AdText:SetWordWrap(false)
+  ft.AdText:SetPoint("RIGHT", ft.AdButton, "LEFT", -10, CAP_NUDGE_Y)
   ft.AdDot = W.Dot(ft, 8)
   ft.AdDot:SetPoint("RIGHT", ft.AdText, "LEFT", -6, 0)
 
+  ft:SetScript("OnSizeChanged", function(self) layoutFooter(self) end)
   ft:SetScript("OnShow", function()
     updateStats()
     syncAdFromAdvertiser()
@@ -345,7 +580,31 @@ local function buildFooter(f)
     if statsTicker then statsTicker:Cancel(); statsTicker = nil end
   end)
   syncSuppressBox()
+  layoutFooter(ft)
   applyAdStrip()
+end
+
+-- /tcui debug footer: every element's vertical centre vs the footer midline (gate2_11 regression probe).
+function MW.DebugFooter()
+  local ft = frame and frame.Footer
+  if not ft then ns.Print("debug footer: open the window first (/tcui)") return end
+  local top, bottom = ft:GetTop(), ft:GetBottom()
+  if not (top and bottom) then ns.Print("debug footer: footer not laid out yet; show the window first") return end
+  local centre = (top + bottom) / 2
+  local function probe(name, obj)
+    if not (obj and obj.GetTop and obj:GetTop() and obj:GetBottom()) then
+      ns.Print(string.format("  %s: not laid out", name)) return
+    end
+    local dy = ((obj:GetTop() + obj:GetBottom()) / 2) - centre
+    ns.Print(string.format("  %s dy = %.1f %s", name, dy, math.abs(dy) > 1 and "FAIL" or "OK"))
+  end
+  ns.Print(string.format("debug footer: compact=%s width=%.0f", tostring(footerCompact), ft:GetWidth() or 0))
+  for _, key in ipairs(STAT_ORDER) do probe(key, ft[key]) end
+  for i = 1, 4 do probe("Sep" .. i, ft.Seps[i]) end
+  probe("Suppress", ft.Suppress)
+  probe("AdText", ft.AdText)
+  probe(ft.AdReadyButton:IsShown() and "AdReadyButton" or "AdButton",
+    ft.AdReadyButton:IsShown() and ft.AdReadyButton or ft.AdButton)
 end
 
 ----------------------------------------------------------------------
@@ -362,7 +621,7 @@ local function buildTip(f)
   dim:SetColorTexture(0, 0, 0, 0.60)
   scrim:Hide()
 
-  -- Card: 420x266 (AD-03 §3.7; was 248), gold border + inner rule, drop shadow behind.
+  -- Card: 420x266 (AD-03 sec 3.7; was 248), gold border + inner rule, drop shadow behind.
   local tip = W.NewFrame(scrim)
   tip:SetSize(420, 266)
   tip:SetPoint("CENTER", scrim, "CENTER", 0, 0)
@@ -431,7 +690,7 @@ function MW.Create()
   f:SetResizable(true)
   f:EnableMouse(true)
   f:SetClampedToScreen(true)
-  f:SetClampRectInsets(-13, 0, 38, 0)
+  f:SetClampRectInsets(-13, 0, 16, -32)
   if f.SetResizeBounds then f:SetResizeBounds(MIN_W, MIN_H, MAX_W, MAX_H) end
   f:RegisterForDrag("LeftButton")
 
@@ -454,7 +713,7 @@ function MW.Create()
 
   W.AttachMedallion(f)
 
-  -- Title: snug against the medallion (right rim x=41, 6 px gap; AD-02 §5.2)
+  -- Title: snug against the medallion (right rim x=41, 6 px gap; AD-02 sec 5.2)
   if f.TitleLabel then
     f.TitleLabel:SetText(titleText())
     f.TitleLabel:ClearAllPoints()
@@ -507,13 +766,6 @@ function MW.Create()
   grip:SetScript("OnMouseDown", function() f:StartSizing("BOTTOMRIGHT") end)
   grip:SetScript("OnMouseUp", function() f:StopMovingOrSizing(); saveGeometry() end)
 
-  -- Responsive footer (UX §2.6): narrow windows drop the ad status text
-  f:SetScript("OnSizeChanged", function(self, w)
-    local narrow = (w or self:GetWidth()) < 900
-    self.Footer.AdText:SetShown(not narrow)
-    self.Footer.AdDot:SetShown(not narrow and adStripState ~= "stopped")
-  end)
-
   buildTip(f)
 
   f:SetScript("OnShow", function(self)
@@ -562,6 +814,7 @@ function MW.GetActiveTab()
 end
 
 if ns.Bus then
+  ns.Bus:Register("TCUI_TAB_CHANGED", MW, function() applyAdStrip() end)
   ns.Bus:Register("TCUI_AD_STATE", MW, function(name, info) syncAdState(name, info) end)
   ns.Bus:Register("TCUI_SETTINGS_CHANGED", MW, function(path)
     if path == "suppressNativeTrade" or path == "*" then syncSuppressBox() end
