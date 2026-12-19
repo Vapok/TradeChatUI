@@ -169,14 +169,22 @@ end
 
 local function ruleService(P, ctx)
   for _, s in ipairs(P.services) do
-    if firstIn(ctx.gramList, s.patterns) then
+    repeat   -- Lua 5.1: no goto; `break` acts as continue
+      if not firstIn(ctx.gramList, s.patterns) then break end
       local detail = s.svc.label
       if s.dests then
         local d = firstIn(ctx.gramList, s.dests)
         if d then detail = s.svc.label .. " (" .. d .. ")" end
       end
+      if s.svc.id == "ROGUE_LOCKPICK" and ns.Lockboxes then
+        local box, req = ns.Lockboxes.Resolve(ctx.idSet, ctx.gramSet, ctx.gramList)
+        local have = P.profile.skills and P.profile.skills.lockpicking   -- number or nil (unknown)
+        if req and have and req > have then break end                    -- too high for this rogue: exclude
+        detail = box and ("Lockpicking \194\183 " .. box.short .. " (req " .. req .. ")")
+          or (req and ("Lockpicking (req " .. req .. ")") or s.svc.label)
+      end
       return match("CLASS_SERVICE", detail, "Class service: " .. s.svc.label)
-    end
+    until true
   end
 end
 
