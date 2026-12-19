@@ -17,8 +17,8 @@ local MAX_VISIBLE = 255
 local EMDASH = "\226\128\148"
 local MIDDOT = "\194\183"
 local SEARCH_DEBOUNCE = 0.15
-local DIFF_TOKEN = { [0] = "diffTrivial", [1] = "diffEasy", [2] = "diffMedium", [3] = "diffOptimal" }
-local DIFF_NAME = { [0] = "Grey", [1] = "Green", [2] = "Yellow", [3] = "Orange" }
+local DIFF_TOKEN = { [0] = "diffOptimal", [1] = "diffMedium", [2] = "diffEasy", [3] = "diffTrivial" }
+local DIFF_NAME = { [0] = "Orange", [1] = "Yellow", [2] = "Green", [3] = "Grey" }
 local HYPERLINK_KINDS = { item = true, spell = true, enchant = true, quest = true, talent = true, achievement = true, currency = true }
 
 local page
@@ -462,7 +462,7 @@ local function rowHover(row, on)
   row.Bg:SetColorTexture(c[1], c[2], c[3], 1)
   W.Paint(row.Rim, { 0, 0, 0, 0 }, on and "trim" or { 0, 0, 0, 0 })
   if not on then
-    if GameTooltip then GameTooltip:Hide() end
+    if GameTooltip and GameTooltip:IsOwned(row) then GameTooltip:Hide() end
     return
   end
   local d = row.data
@@ -473,7 +473,7 @@ local function rowHover(row, on)
       local line = AdvertisePage.DifficultyLine(d.difficulty)
       if line then GameTooltip:AddLine(line, 0.95, 0.9, 0.81, true) end
       GameTooltip:Show()
-    else
+    elseif GameTooltip:IsOwned(row) then
       GameTooltip:Hide()
     end
   end
@@ -504,11 +504,11 @@ local function buildSourceRow(row)
   row.Add:HookScript("OnLeave", function() rowHover(row, false) end)
   row.Add:SetScript("OnClick", function()
     local d = row.data
-    if d and d.insert then insertIntoBox(d.insert) end
+    if d and d.insert and not (d.link and d.link:find("|Hitem:", 1, true) and not d.link:find("|c", 1, true)) then insertIntoBox(d.insert) end
   end)
   row:SetScript("OnClick", function(self)
     local d = self.data
-    if d and d.insert then insertIntoBox(d.insert) end
+    if d and d.insert and not (d.link and d.link:find("|Hitem:", 1, true) and not d.link:find("|c", 1, true)) then insertIntoBox(d.insert) end
   end)
 end
 
@@ -516,6 +516,9 @@ function AdvertisePage.InitSourceRow(row, d)
   if not row.built then buildSourceRow(row) end
   row.data = d
   rowHover(row, false)
+  -- Uncached item (fallback link has no colour code): block + until item info loads.
+  local uncached = d.link and d.link:find("|Hitem:", 1, true) and not d.link:find("|c", 1, true)
+  if uncached then row.Add:Disable() else row.Add:Enable() end
   row.Name:SetText(d.name or "")
   if d.header then W.SetColor(row.Name, "textMuted") elseif d.rid then row.Name:SetTextColor(1, 0.816, 0, 1) else W.SetColor(row.Name, "text") end
   if d.icon then row.Icon:SetTexture(d.icon); row.Icon:Show() else row.Icon:Hide() end
