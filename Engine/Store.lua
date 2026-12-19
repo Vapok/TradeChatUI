@@ -232,6 +232,27 @@ function Inst:CountUnseen()
   return n
 end
 
+-- Listings not hidden (snoozed excluded; dismissed listings are already removed). TCUI-011 BR-3.
+function Inst:CountVisible()
+  local n = 0
+  for _, l in pairs(self.listings) do
+    if not l.hidden then n = n + 1 end
+  end
+  return n
+end
+
+-- Distinct visible listings matching either personal tab (Can Help or Might Buy).
+function Inst:CountMatches()
+  local n = 0
+  for _, l in pairs(self.listings) do
+    if not l.hidden then
+      local m = l.matches
+      if m and ((m.canHelp and #m.canHelp > 0) or (m.mightBuy and #m.mightBuy > 0)) then n = n + 1 end
+    end
+  end
+  return n
+end
+
 -- Re-run relevance for every listing (profile/toggle change). scoreFn(listing) defaults to the scorer
 -- given at construction, else ns.Relevance.ScoreInto when present. Always fires "rescore".
 function Inst:RescoreAll(scoreFn)
@@ -276,7 +297,7 @@ function Store.Session()
 end
 
 for _, name in ipairs({ "Upsert", "Get", "Count", "Iterate", "Sweep", "Rebase", "Dismiss", "Snooze", "Unsnooze",
-                        "ListSnoozed", "CountUnseen", "RescoreAll", "Clear", "StartSweep", "StopSweep" }) do
+                        "ListSnoozed", "CountUnseen", "CountVisible", "CountMatches", "RescoreAll", "Clear", "StartSweep", "StopSweep" }) do
   Store[name] = function(...) local s = Store.Session(); return s[name](s, ...) end
 end
 
