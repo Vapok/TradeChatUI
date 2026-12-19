@@ -63,8 +63,8 @@ end
 ----------------------------------------------------------------------
 -- Tabs
 ----------------------------------------------------------------------
-local tabStrip      -- unnamed holder: owns .Tabs / .numTabs / .selectedTab (native path only)
-local nativeTabs = false
+local tabStrip      -- unnamed bottom-tab holder
+local atlasTabs = false
 local relayoutTabs
 
 local function refreshTab(key)
@@ -78,36 +78,30 @@ local function refreshTab(key)
   relayoutTabs()
 end
 
--- Single source of tab width / label centring (AD-03 §4.2). Re-entrancy guarded: TabResize and
--- SetTab can fire OnShow/OnEvent hooks that call back in here.
+-- Deterministic width / label centring (AD-03 §4.2): pure function of label width + badge/pip slot.
 relayoutTabs = function()
-  local strip = tabStrip
-  if not strip or strip.relayingOut then return end
-  strip.relayingOut = true
+  local prev
   for _, def in ipairs(MW.TABS) do
     local t = tabButtons[def.key]
     if t then
-      local badge, pip = t.Badge, t.Pip
+      local badge, pip = t.Badge, t.Dot
       local slot = (badge and badge:IsShown() and (badge:GetWidth() + 6)) or (pip and pip:IsShown() and 14) or 0
-      if nativeTabs then
-        t.selectedTextX, t.deselectedTextX = -slot / 2, -slot / 2
-        PanelTemplates_TabResize(t, slot)
+      if atlasTabs then
+        local labelW = t.Text:GetStringWidth() or 0
+        t:SetWidth(math.max(78, math.ceil(labelW + 36 + slot)))
+        t.Text:ClearAllPoints()
+        t.Text:SetPoint("CENTER", t, "CENTER", -slot / 2, t.active and 0 or -2)
+        t:ClearAllPoints()
+        if prev then t:SetPoint("TOPLEFT", prev, "TOPRIGHT", 3, 0)
+        else t:SetPoint("TOPLEFT", tabStrip, "TOPLEFT", 0, 0) end
       else
         t:SetWidth(math.max(110, (t.Label:GetStringWidth() or 0) + 24 + slot))
         t.Label:ClearAllPoints()
         t.Label:SetPoint("CENTER", t, "CENTER", -slot / 2, 0)
       end
+      prev = t
     end
   end
-  if nativeTabs then
-    local idx = activeKey and TAB_INDEX[activeKey]
-    if idx then
-      PanelTemplates_SetTab(strip, idx)
-      local at = tabButtons[activeKey]
-      if at and at.SetDisabledFontObject then at:SetDisabledFontObject(GameFontHighlight) end
-    end
-  end
-  strip.relayingOut = false
 end
 
 local function tabMethods(t)
@@ -120,50 +114,98 @@ local function tabMethods(t)
   end
   function t:SetDot(token)
     if not token then
-      if self.Pip then self.Pip:Hide() end
+      if self.Dot then self.Dot:Hide() end
     else
-      if not self.Pip then
-        self.Pip = W.Dot(self, 8)
-        if self.Text then self.Pip:SetPoint("LEFT", self.Text, "RIGHT", 6, 0)
-        else self.Pip:SetPoint("RIGHT", self, "RIGHT", -8, 0) end
+      if not self.Dot then
+        self.Dot = W.Dot(self, 8)
+        if self.Text then self.Dot:SetPoint("LEFT", self.Text, "RIGHT", 6, 0)
+        else self.Dot:SetPoint("RIGHT", self, "RIGHT", -8, 0) end
       end
-      self.Pip:SetToken(token)
-      self.Pip:Show()
+      self.Dot:SetToken(token)
+      self.Dot:Show()
     end
     relayoutTabs()
   end
 end
 
-local function buildNativeTabs(strip)
-  if type(PanelTemplates_SetNumTabs) ~= "function" or type(PanelTemplates_TabResize) ~= "function"
-     or type(PanelTemplates_SetTab) ~= "function" then return false end
-  local made = {}
+local function atlasSize(name, dw, dh)
+  local ct = rawget(_G, "C_Texture")
+  if ct and ct.GetAtlasInfo then
+    local ok, info = pcall(ct.GetAtlasInfo, name)
+    if ok and type(info) == "table" and info.width and info.height then return info.width, info.height end
+  end
+  return dw, dh
+end
+
+local function hasAtlas(strip)
+  local ct = rawget(_G, "C_Texture")
+  if not (ct and ct.GetAtlasInfo) then return false end
+  local ok, info = pcall(ct.GetAtlasInfo, "uiframe-tab-left")
+  if not (ok and info) then return false end
+  local probe = strip:CreateTexture(nil, "BACKGROUND")
+  local can = type(probe.SetAtlas) == "function"
+  probe:Hide()
+  return can
+end
+
+-- 3-piece atlas group: endcaps at native atlas size, tiled centre between them.
+local function makeGroup(t, left, right, center, dw, dh, drop)
+  local g = {}
+  local lw, lh = atlasSize(left, dw, dh)
+  local rw, rh = atlasSize(right, dw, dh)
+  g.L = t:CreateTexture(nil, "BACKGROUND")
+  g.L:SetAtlas(left)
+  g.L:SetSize(lw, lh)
+  g.L:SetPoint("TOPLEFT", t, "TOPLEFT", 0, drop)
+  g.R = t:CreateTexture(nil, "BACKGROUND")
+  g.R:SetAtlas(right)
+  g.R:SetSize(rw, rh)
+  g.R:SetPoint("TOPRIGHT", t, "TOPRIGHT", 0, drop)
+  g.C = t:CreateTexture(nil, "BACKGROUND")
+  g.C:SetAtlas(center)
+  g.C:SetHorizTile(true)
+  g.C:SetPoint("TOPLEFT", g.L, "TOPRIGHT", 0, 0)
+  g.C:SetPoint("BOTTOMRIGHT", g.R, "BOTTOMLEFT", 0, 0)
+  function g:Show(on)
+    self.L:SetShown(on)
+    self.R:SetShown(on)
+    self.C:SetShown(on)
+  end
+  return g
+end
+
+local function buildAtlasTabs(strip)
+  if not hasAtlas(strip) then return false end
   for i, def in ipairs(MW.TABS) do
-    local ok, t = pcall(CreateFrame, "Button", nil, strip, "PanelTabButtonTemplate")
-    if not ok or not t or not t.Text then return false end
-    made[i] = t
+    local t = CreateFrame("Button", nil, strip)
+    t:SetHeight(32)
     t:SetID(i)
-    t:SetText(def.label)
     t.key = def.key
-    t:SetNormalFontObject(GameFontNormal)
-    t:SetHighlightFontObject(GameFontHighlight)
+    t.Off = makeGroup(t, "uiframe-tab-left", "uiframe-tab-right", "_uiframe-tab-center", 16, 32, -3)
+    t.On = makeGroup(t, "uiframe-activetab-left", "uiframe-activetab-right", "_uiframe-activetab-center", 16, 36, 2)
+    t.Hi = t:CreateTexture(nil, "HIGHLIGHT")
+    t.Hi:SetAtlas("_uiframe-tab-center")
+    t.Hi:SetBlendMode("ADD")
+    t.Hi:SetAlpha(0.4)
+    t.Hi:SetPoint("TOPLEFT", t, "TOPLEFT", 4, -4)
+    t.Hi:SetPoint("BOTTOMRIGHT", t, "BOTTOMRIGHT", -4, 4)
+    t.Text = t:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    t.Text:SetText(def.label)
     t.Badge = W.CountBadge(t)
     t.Badge:SetPoint("LEFT", t.Text, "RIGHT", 6, 0)
     tabMethods(t)
     function t:SetActive(on)
       self.active = on and true or false
       self.Badge:SetActiveTab(self.active)
+      self.On:Show(self.active)
+      self.Off:Show(not self.active)
+      self.Text:SetFontObject(self.active and GameFontHighlight or GameFontNormal)
     end
     t:SetScript("OnClick", function(self) MW.SelectTab(self.key) end)
-    t:HookScript("OnShow", relayoutTabs)
-    t:HookScript("OnEvent", relayoutTabs)
+    t:SetActive(false)
     tabButtons[def.key] = t
   end
-  if not strip.Tabs or #strip.Tabs ~= #MW.TABS then return false end
-  -- tabs 2..5 are anchored only by PanelTemplates_SetNumTabs / AnchorTabs
-  strip.Tabs[1]:SetPoint("TOPLEFT", strip, "TOPLEFT", 0, 0)
-  PanelTemplates_SetNumTabs(strip, #MW.TABS)
-  nativeTabs = true
+  atlasTabs = true
   return true
 end
 
@@ -196,14 +238,14 @@ end
 
 local function buildTabs(f)
   local strip = CreateFrame("Frame", nil, f)
-  strip:SetFrameLevel(((f.NineSlice and f.NineSlice:GetFrameLevel()) or f:GetFrameLevel()) + 1)  -- before tabs (mixin adds +4)
+  strip:SetFrameLevel(((f.NineSlice and f.NineSlice:GetFrameLevel()) or f:GetFrameLevel()) + 1)
   strip:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 12, 2)
   strip:SetSize(1, 1)
   tabStrip = strip
-  if not buildNativeTabs(strip) then
+  local ok = pcall(buildAtlasTabs, strip) and atlasTabs
+  if not ok then
     for k, t in pairs(tabButtons) do t:Hide(); tabButtons[k] = nil end
-    strip.Tabs, strip.numTabs, strip.selectedTab = nil, nil, nil
-    nativeTabs = false
+    atlasTabs = false
     buildFallbackTabs(strip)
   end
   relayoutTabs()
