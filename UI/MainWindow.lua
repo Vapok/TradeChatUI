@@ -63,6 +63,10 @@ end
 ----------------------------------------------------------------------
 -- Tabs
 ----------------------------------------------------------------------
+local tabStrip      -- unnamed holder: owns .Tabs / .numTabs / .selectedTab (native path only)
+local nativeTabs = false
+local relayoutTabs
+
 local function refreshTab(key)
   local b = tabButtons[key]
   if not b then return end
@@ -71,25 +75,138 @@ local function refreshTab(key)
     local c = tabCounts[key]
     b:SetCount(c and c.unseen or 0, c and c.total or 0)
   end
-  b:Relayout()
+  relayoutTabs()
+end
+
+-- Single source of tab width / label centring (AD-03 §4.2). Re-entrancy guarded: TabResize and
+-- SetTab can fire OnShow/OnEvent hooks that call back in here.
+relayoutTabs = function()
+  local strip = tabStrip
+  if not strip or strip.relayingOut then return end
+  strip.relayingOut = true
+  for _, def in ipairs(MW.TABS) do
+    local t = tabButtons[def.key]
+    if t then
+      local badge, pip = t.Badge, t.Pip
+      local slot = (badge and badge:IsShown() and (badge:GetWidth() + 6)) or (pip and pip:IsShown() and 14) or 0
+      if nativeTabs then
+        t.selectedTextX, t.deselectedTextX = -slot / 2, -slot / 2
+        PanelTemplates_TabResize(t, slot)
+      else
+        t:SetWidth(math.max(110, (t.Label:GetStringWidth() or 0) + 24 + slot))
+        t.Label:ClearAllPoints()
+        t.Label:SetPoint("CENTER", t, "CENTER", -slot / 2, 0)
+      end
+    end
+  end
+  if nativeTabs then
+    local idx = activeKey and TAB_INDEX[activeKey]
+    if idx then
+      PanelTemplates_SetTab(strip, idx)
+      local at = tabButtons[activeKey]
+      if at and at.SetDisabledFontObject then at:SetDisabledFontObject(GameFontHighlight) end
+    end
+  end
+  strip.relayingOut = false
+end
+
+local function tabMethods(t)
+  function t:SetCount(unseen, total)
+    local u = tonumber(unseen) or 0
+    local n = tonumber(total)
+    if n == nil or n <= 0 then n = u end
+    self.Badge:SetCount(n, u > 0 and not self.active, self.active)
+    relayoutTabs()
+  end
+  function t:SetDot(token)
+    if not token then
+      if self.Pip then self.Pip:Hide() end
+    else
+      if not self.Pip then
+        self.Pip = W.Dot(self, 8)
+        if self.Text then self.Pip:SetPoint("LEFT", self.Text, "RIGHT", 6, 0)
+        else self.Pip:SetPoint("RIGHT", self, "RIGHT", -8, 0) end
+      end
+      self.Pip:SetToken(token)
+      self.Pip:Show()
+    end
+    relayoutTabs()
+  end
+end
+
+local function buildNativeTabs(strip)
+  if type(PanelTemplates_SetNumTabs) ~= "function" or type(PanelTemplates_TabResize) ~= "function"
+     or type(PanelTemplates_SetTab) ~= "function" then return false end
+  local made = {}
+  for i, def in ipairs(MW.TABS) do
+    local ok, t = pcall(CreateFrame, "Button", nil, strip, "PanelTabButtonTemplate")
+    if not ok or not t or not t.Text then return false end
+    made[i] = t
+    t:SetID(i)
+    t:SetText(def.label)
+    t.key = def.key
+    t:SetNormalFontObject(GameFontNormal)
+    t:SetHighlightFontObject(GameFontHighlight)
+    t.Badge = W.CountBadge(t)
+    t.Badge:SetPoint("LEFT", t.Text, "RIGHT", 6, 0)
+    tabMethods(t)
+    function t:SetActive(on)
+      self.active = on and true or false
+      self.Badge:SetActiveTab(self.active)
+    end
+    t:SetScript("OnClick", function(self) MW.SelectTab(self.key) end)
+    t:HookScript("OnShow", relayoutTabs)
+    t:HookScript("OnEvent", relayoutTabs)
+    tabButtons[def.key] = t
+  end
+  if not strip.Tabs or #strip.Tabs ~= #MW.TABS then return false end
+  -- tabs 2..5 are anchored only by PanelTemplates_SetNumTabs / AnchorTabs
+  strip.Tabs[1]:SetPoint("TOPLEFT", strip, "TOPLEFT", 0, 0)
+  PanelTemplates_SetNumTabs(strip, #MW.TABS)
+  nativeTabs = true
+  return true
+end
+
+local function buildFallbackTabs(strip)
+  local prev
+  for _, def in ipairs(MW.TABS) do
+    local t = W.Button(strip, def.label, "normal", 110, 26)
+    t.key = def.key
+    t.Badge = W.CountBadge(t)
+    t.Badge:SetPoint("RIGHT", t, "RIGHT", -6, 0)
+    t.Sel = t:CreateTexture(nil, "OVERLAY")
+    t.Sel:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 1)
+    t.Sel:SetHeight(2)
+    t.Sel:SetPoint("BOTTOMLEFT", t, "BOTTOMLEFT", 0, 0)
+    t.Sel:SetPoint("BOTTOMRIGHT", t, "BOTTOMRIGHT", 0, 0)
+    t.Sel:Hide()
+    tabMethods(t)
+    function t:SetActive(on)
+      self.active = on and true or false
+      self.Sel:SetShown(self.active)
+      self.Badge:SetActiveTab(self.active)
+    end
+    t:SetScript("OnClick", function(self) MW.SelectTab(self.key) end)
+    if prev then t:SetPoint("TOPLEFT", prev, "TOPRIGHT", 3, 0)
+    else t:SetPoint("TOPLEFT", strip, "TOPLEFT", 0, 0) end
+    tabButtons[def.key] = t
+    prev = t
+  end
 end
 
 local function buildTabs(f)
-  local prev
-  for _, def in ipairs(MW.TABS) do
-    local b = W.Tab(f, "main", def.label)
-    b.key = def.key
-    local nine = f.NineSlice
-    b:SetFrameLevel(((nine and nine:GetFrameLevel()) or f:GetFrameLevel()) + 2)
-    if prev then
-      b:SetPoint("BOTTOMLEFT", prev, "BOTTOMRIGHT", 3, 0)
-    else
-      b:SetPoint("BOTTOMLEFT", f, "TOPLEFT", 70, -3)
-    end
-    b:SetScript("OnClick", function(self) MW.SelectTab(self.key) end)
-    tabButtons[def.key] = b
-    prev = b
+  local strip = CreateFrame("Frame", nil, f)
+  strip:SetFrameLevel(((f.NineSlice and f.NineSlice:GetFrameLevel()) or f:GetFrameLevel()) + 1)  -- before tabs (mixin adds +4)
+  strip:SetPoint("TOPLEFT", f, "BOTTOMLEFT", 12, 2)
+  strip:SetSize(1, 1)
+  tabStrip = strip
+  if not buildNativeTabs(strip) then
+    for k, t in pairs(tabButtons) do t:Hide(); tabButtons[k] = nil end
+    strip.Tabs, strip.numTabs, strip.selectedTab = nil, nil, nil
+    nativeTabs = false
+    buildFallbackTabs(strip)
   end
+  relayoutTabs()
 end
 
 ----------------------------------------------------------------------
@@ -431,7 +548,7 @@ function MW.Create()
   f:SetResizable(true)
   f:EnableMouse(true)
   f:SetClampedToScreen(true)
-  f:SetClampRectInsets(-13, 0, 38, 0)
+  f:SetClampRectInsets(-13, 0, 16, -32)
   if f.SetResizeBounds then f:SetResizeBounds(MIN_W, MIN_H, MAX_W, MAX_H) end
   f:RegisterForDrag("LeftButton")
 
