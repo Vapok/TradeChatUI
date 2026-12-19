@@ -28,7 +28,7 @@ Keywords.LF_NOUNS = {
   "leatherworking", "engineering", "rogue", "lockpicking", "lock box", "junkbox", "open box",
   "port", "portal", "summon", "summons", "lockpick", "lockbox",
   "water", "food", "healthstone",
-  "can make", "can craft", "who can",
+  "can make", "can craft", "who can", "someone to open", "anyone to open",
 }
 
 -- Group-finder noise (-> CHATTER unless the line carries a WTS/WTB token).
@@ -44,6 +44,22 @@ Keywords.DUNGEONS = {
   "st", "sunken temple", "brd", "blackrock depths", "lbrs", "ubrs", "brs", "strat", "stratholme",
   "scholo", "scholomance", "dm", "dire maul", "dme", "dmw", "dmn",
   "mc", "molten core", "bwl", "onyxia", "ony", "zg", "aq20", "aq40", "naxx", "naxxramas",
+}
+
+-- TCUI-013 (AD-03 §3.1): service routing words. Matched frontier-bounded on the work text WITH ITEM LINKS REMOVED
+-- (so [Formula: Enchant Chest], [Thorium Lockbox] never count). Two-letter abbreviations (bs, lw) and bare
+-- "craft/crafting" are deliberately excluded (conservative: "WTS crafting mats").
+Keywords.SERVICE_ROUTE = {
+  -- crafter nouns
+  "enchanter", "enchanters", "ench", "chanter", "alchemist", "alchemists", "blacksmith", "blacksmiths",
+  "weaponsmith", "armorsmith", "tailor", "tailors", "leatherworker", "leatherworkers", "engineer", "engineers",
+  "crafter", "crafters",
+  -- service verbs
+  "enchant", "enchants", "can make", "can craft", "transmute", "transmutes", "xmute",
+  -- class services
+  "port", "ports", "portal", "portals", "summon", "summons", "lockpick", "lockpicking", "lockbox", "lockboxes",
+  "lock box", "junkbox", "junkboxes", "open box", "pick lock", "unlock",
+  "mage water", "mage food", "conjured water", "conjured food", "healthstone", "healthstones",
 }
 
 -- Recipe item-name prefixes (profession recipe items).

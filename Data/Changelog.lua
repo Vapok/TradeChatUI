@@ -7,9 +7,9 @@ ns.ChangelogData = {
   caption = "Maintained by Vapok",
   entries = {
     { version = "0.1.0", notes = {
-      { kind = "New", text = "Your Trade feed: Trade lines sorted into I Can Help (people asking for something you can make or provide) and I Might Buy (sale posts for things you want)." },
+      { kind = "New", text = "Your Trade feed: Trade lines sorted into Selling, Buying and Services tabs, with an All / Relevant filter that keeps just the posts that matter to you (requests you can fill, offers you may want)." },
       { kind = "New", text = "Profession and service matching: requests are checked against your known recipes, class services, bag items and Watchlist, so the lines that fit you float to the top." },
-      { kind = "New", text = "Lockbox and junkbox filtering: boxes above your Lockpicking skill are left out of I Can Help, and the skill needed is shown on the boxes you can open. Works with plain text and linked items." },
+      { kind = "New", text = "Lockbox and junkbox filtering: boxes above your Lockpicking skill are left out of Relevant, and the skill needed is shown on the boxes you can open. Works with plain text and linked items." },
       { kind = "New", text = "Trade Chat tab: a calm, live view of the Trade channel with a Trade Only / All switch, a compose bar, and a Jump to latest button when you scroll up." },
       { kind = "New", text = "Trade is hidden from your default chat windows by default. Untick Hide Trade lines in default chat windows in Options to bring it back." },
       { kind = "New", text = "Advertise tab: build Trade ads from bag items, known recipes, class services and saved templates, then post them with one click on a repeat timer." },

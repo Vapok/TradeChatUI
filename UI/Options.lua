@@ -171,7 +171,7 @@ local function build(child)
         if ns.Bus then ns.Bus:Fire("TCUI_PROFILE_CHANGED", "toggles") end   -- feed re-scores immediately
       end), 14, 36 + (i - 1) * 24)
   end
-  note(rel, "The first four feed \"I Can Help\"; the rest feed \"I Might Buy\".", 14, 36 + #RELEVANCE * 24 + 2)
+  note(rel, "The first four mark requests you can fill; the rest mark offers you may want. Matching rows are highlighted in every tab and kept by the Relevant filter.", 14, 36 + #RELEVANCE * 24 + 2)
   y = y + 52 + #RELEVANCE * 24 + 20 + 10
 
   -- Trade Chat tab --------------------------------------------------
