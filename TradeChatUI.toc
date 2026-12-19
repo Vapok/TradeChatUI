@@ -24,6 +24,7 @@ Engine\Hub.lua
 Profile\Relevance.lua
 Profile\Scanner.lua
 Advertise\Advertiser.lua
+Advertise\Sources.lua
 UI\Widgets.lua
 UI\MainWindow.lua
 UI\FeedRow.lua

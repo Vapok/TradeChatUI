@@ -322,7 +322,7 @@ function Scanner.ScanRecipes()
 
   scanGen = scanGen + 1
   local gen = scanGen
-  local known, unlearned, outputs, mats = {}, {}, {}, {}
+  local known, unlearned, outputs, mats, difficulty = {}, {}, {}, {}, {}
   local i, total = 1, #ids
   local function slice()
     if gen ~= scanGen then return end            -- superseded by a newer scan
@@ -334,6 +334,8 @@ function Scanner.ScanRecipes()
       if okR and type(info) == "table" and usable(info.name) then
         if info.learned then
           known[rid] = info.name
+          local d = info.relativeDifficulty   -- 0 Optimal, 1 Medium, 2 Easy, 3 Trivial; secret/odd values skipped
+          if usable(d) and type(d) == "number" and d >= 0 and d <= 3 and d == math.floor(d) then difficulty[rid] = d end
           if T.GetRecipeOutputItemData then
             local okO, out = safe(T.GetRecipeOutputItemData, rid)
             if okO and type(out) == "table" and usable(out.itemID) then outputs[out.itemID] = rid end
@@ -358,6 +360,7 @@ function Scanner.ScanRecipes()
       after(0, slice)
     else
       p.known, p.unlearned, p.outputs, p.mats = known, unlearned, outputs, mats
+      p.difficulty = difficulty
       p.scannedAt = ns.Now()
       p.scanComplete = complete
       changed("professions")
