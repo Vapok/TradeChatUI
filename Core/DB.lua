@@ -1,11 +1,11 @@
--- Core/DB.lua: SavedVariables (TradeChatUIDB) schema v1, defaults, clamps, migrations, accessors.
+-- Core/DB.lua: SavedVariables (TradeChatUIDB) schema v2, defaults, clamps, migrations, accessors.
 -- PURE apart from reading/writing the TradeChatUIDB SavedVariable handed to DB.Init.
 local addonName, ns = ...
 
 local DB = {}
 ns.DB = DB
 
-DB.SCHEMA_VERSION = 1
+DB.SCHEMA_VERSION = 2
 
 local function copy(v)
   if type(v) ~= "table" then return v end
@@ -18,7 +18,8 @@ end
 local function newGlobalDefaults()
   return {
     ttl = 300,
-    suppressNativeTrade = false,
+    suppressNativeTrade = true,
+    lastSeenChangelogVersion = "",   -- "" = never seen (TCUI-009)
     whisperTemplate = "Hi! Saw your post in Trade — still available?",
     snoozeMinutes = 30,
     relevance = {
@@ -98,6 +99,10 @@ local TABS = { CAN_HELP = true, MIGHT_BUY = true, ADVERTISE = true, TRADE_CHAT =
 local VALIDATORS = {
   ["ttl"] = function(v, d) return toNum(v, d, 60, 900, true) end,
   ["suppressNativeTrade"] = toBool,
+  ["lastSeenChangelogVersion"] = function(v, d)
+    if type(v) == "string" and #v <= 32 then return v end
+    return d
+  end,
   ["whisperTemplate"] = function(v, d) if type(v) == "string" and v ~= "" then return v end return d end,
   ["snoozeMinutes"] = toSnooze,
   ["tradeChat.bufferSize"] = function(v, d) return toNum(v, d, 100, 500, true) end,
@@ -178,6 +183,13 @@ DB.MIGRATIONS = {
     end
     db.notify, db.pill = nil, nil
   end,
+  -- v1 -> v2 (TCUI-010 BR-2): v1 cannot tell "never touched" from "chose OFF", so flip once.
+  -- Runs only from schemaVersion 1, so a later manual opt-out persists.
+  [2] = function(db)
+    if type(db.global) ~= "table" then db.global = {} end
+    db.global.suppressNativeTrade = true
+    -- lastSeenChangelogVersion intentionally untouched: mergeSanitize fills "" so an upgrade shows the Change Log.
+  end,
 }
 DB.migrations = DB.MIGRATIONS
 
@@ -225,6 +237,15 @@ function DB.Init(saved)
 end
 
 function DB.Get() return db end
+
+-- Startup surface decision (AD-02 §4.2). Pure; never errors.
+-- Returns surface ("WELCOME"|"CHANGELOG"|"NONE"), markSeen (bool).
+function DB.StartupSurface(g, current)
+  if type(current) ~= "string" or current == "" or type(g) ~= "table" then return "NONE", false end
+  if g.firstRunDone ~= true then return "WELCOME", true end
+  if g.lastSeenChangelogVersion ~= current then return "CHANGELOG", false end
+  return "NONE", false
+end
 
 function ns.G()
   if not db then DB.Init(_G.TradeChatUIDB) end
