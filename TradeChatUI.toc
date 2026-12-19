@@ -18,4 +18,5 @@ Engine\RawBuffer.lua
 Engine\Channel.lua
 Engine\Capture.lua
 Profile\Relevance.lua
+Profile\Scanner.lua
 Core\SelfTest.lua
