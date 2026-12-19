@@ -1,8 +1,11 @@
 ## Interface: 16001
 ## AllowLoadGameType: standard, camelot
 ## Title: TradeChatUI
-## Notes: World of Warcraft: Forever addon
+## Notes: Personal Trade chat feed, Trade Chat tab, and advertiser for WoW: Forever
 ## Author: Vapok
 ## Version: 0.1.0
+## SavedVariables: TradeChatUIDB
+## IconTexture: Interface\AddOns\TradeChatUI\Media\Textures\tcui-medallion
 
 TradeChatUI.lua
+Core\Util.lua
