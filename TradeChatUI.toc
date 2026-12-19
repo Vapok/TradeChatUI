@@ -12,3 +12,5 @@ Core\Util.lua
 Core\DB.lua
 Data\Keywords.lua
 Engine\Parser.lua
+Engine\Store.lua
+Engine\RawBuffer.lua
