@@ -20,9 +20,11 @@ Engine\Sender.lua
 Engine\Capture.lua
 Profile\Relevance.lua
 Profile\Scanner.lua
+Advertise\Advertiser.lua
 UI\Widgets.lua
 UI\MainWindow.lua
 UI\FeedRow.lua
 UI\FeedPage.lua
 UI\TradeChatPage.lua
+UI\AdvertisePage.lua
 Core\SelfTest.lua

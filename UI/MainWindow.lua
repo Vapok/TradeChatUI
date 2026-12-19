@@ -264,10 +264,44 @@ function MW.SetAdStrip(state, info)
 end
 
 local function adClick()
-  if adStripState == "stopped" and not (adStripInfo and adStripInfo.onClick) then
+  if adStripState == "ready" then
+    -- Hardware click -> the single send path. Synchronous; never deferred to a timer (BR-8).
+    if ns.Advertiser and ns.Advertiser.PostNow then ns.Advertiser.PostNow() end
+  elseif adStripState == "stopped" then
     MW.SelectTab("ADVERTISE")
   elseif adStripInfo and adStripInfo.onClick then
     ns.SafeCall(adStripInfo.onClick)
+  end
+end
+
+-- Maps an Advertiser FSM state name + info to the footer strip / tab dot (pure; UX 2.8, 3.5).
+-- Returns stripState ("stopped"|"cooling"|"ready"|"blocked"), stripInfo, dotColor|nil.
+function MW.AdStripFor(name, info)
+  info = info or {}
+  if name == "READY" then
+    return "ready", { buttonText = "Post Ad" }, "positive"
+  elseif name == "COOLING" or name == "POSTED" then
+    local sec = math.max(0, math.ceil(tonumber(info.remaining) or 0))
+    return "cooling", { clock = string.format("%02d:%02d", math.floor(sec / 60), sec % 60) }, "warning"
+  elseif name == "POSTING" then
+    return "cooling", { clock = "" }, "warning"
+  elseif name == "BLOCKED" or name == "FAILED" then
+    local reason = info.reason and ns.Advertiser and ns.Advertiser.ReasonText(info.reason) or "Blocked"
+    return "blocked", { reason = reason }, "warning"
+  end
+  return "stopped", nil, nil
+end
+
+local function syncAdState(name, info)
+  local state, sinfo, dot = MW.AdStripFor(name, info)
+  MW.SetAdStrip(state, sinfo)
+  MW.SetTabDot("ADVERTISE", dot ~= nil, dot)
+end
+
+local function syncAdFromAdvertiser()
+  if ns.Advertiser and ns.Advertiser.Info then
+    local i = ns.Advertiser.Info()
+    syncAdState(i.state, i)
   end
 end
 
@@ -317,8 +351,12 @@ local function buildFooter(f)
 
   ft:SetScript("OnShow", function()
     updateStats()
+    syncAdFromAdvertiser()
     if not statsTicker and C_Timer and C_Timer.NewTicker then
-      statsTicker = C_Timer.NewTicker(1, updateStats)
+      statsTicker = C_Timer.NewTicker(1, function()
+        updateStats()
+        if ns.Advertiser and ns.Advertiser.IsRunning() then syncAdFromAdvertiser() end   -- live cooldown clock
+      end)
     end
   end)
   ft:SetScript("OnHide", function()
@@ -501,6 +539,7 @@ function MW.GetActiveTab()
 end
 
 if ns.Bus then
+  ns.Bus:Register("TCUI_AD_STATE", MW, function(name, info) syncAdState(name, info) end)
   ns.Bus:Register("TCUI_SETTINGS_CHANGED", MW, function(path)
     if path == "suppressNativeTrade" or path == "*" then syncSuppressBox() end
   end)
