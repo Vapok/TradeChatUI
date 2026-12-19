@@ -75,6 +75,110 @@ function Advertiser.Guards(ctx)
   return nil
 end
 
+-- Pure %sl% / %skill_level% / %lockpicking% expander (AD-02 §10.1, TCUI-012 BR-1..3).
+-- skills = { [lowerSkillName] = number|nil }. Returns expanded, info = { tokens, unresolved, bound = { skillKey, ... } }.
+-- A token binds to the LAST skill word before it (links count by name), else the FIRST one after it, else it is
+-- unresolved and expands to "" (a literal token never reaches chat). The tidy pass only touches plain segments.
+local LOCK_WORDS = { lockpicking = true, lockpick = true, lockpicks = true, lockbox = true, lockboxes = true, junkbox = true, lp = true }
+local TOKEN_NAMES = { sl = "bind", skill_level = "bind", lockpicking = "lockpicking" }
+local LINK_PAT = "|H[^|]+|h%[[^%]]*%]|h"
+
+local function skillKeyOf(word)
+  if LOCK_WORDS[word] then return "lockpicking" end
+  local K = ns.Keywords
+  local canon = K and K.PROFESSION_ALIASES and K.PROFESSION_ALIASES[word]
+  return canon and canon:lower() or nil
+end
+
+local function lastSkillWord(plain)
+  local found
+  for w in plain:gmatch("%a+") do found = skillKeyOf(w) or found end
+  return found
+end
+
+local function firstSkillWord(plain)
+  for w in plain:gmatch("%a+") do
+    local k = skillKeyOf(w)
+    if k then return k end
+  end
+  return nil
+end
+
+local function tidyPlain(seg)
+  seg = seg:gsub("%(%s*%)", ""):gsub("%[%s*%]", "")
+  seg = seg:gsub(" +", " "):gsub(" ([,%.!%?])", "%1")
+  return seg
+end
+
+function Advertiser.ExpandVariables(text, skills)
+  local info = { tokens = 0, unresolved = 0, bound = {} }
+  if type(text) ~= "string" or text == "" then return type(text) == "string" and text or "", info end
+  skills = type(skills) == "table" and skills or {}
+  local plainOf = Util and Util.PlainText or function(t) return t end
+  -- split into plain / link segments (absolute byte offsets into text)
+  local segs, pos = {}, 1
+  while true do
+    local a, b = text:find(LINK_PAT, pos)
+    if not a then break end
+    if a > pos then segs[#segs + 1] = { s = pos, e = a - 1 } end
+    segs[#segs + 1] = { s = a, e = b, link = true }
+    pos = b + 1
+  end
+  if pos <= #text then segs[#segs + 1] = { s = pos, e = #text } end
+  local lower = text:lower()
+  for _, seg in ipairs(segs) do
+    if seg.link then
+      seg.out = text:sub(seg.s, seg.e)
+    else
+      local out, p = {}, seg.s
+      while true do
+        local a, b = lower:find("%%[%w_]+%%", p)
+        if not a or a > seg.e then break end
+        local name = lower:sub(a + 1, b - 1)
+        local kind = TOKEN_NAMES[name]
+        if not kind or b > seg.e then
+          out[#out + 1] = text:sub(p, a)           -- not ours: keep the % and rescan after it
+          p = a + 1
+        else
+          out[#out + 1] = text:sub(p, a - 1)
+          info.tokens = info.tokens + 1
+          local key = kind
+          if kind == "bind" then
+            key = lastSkillWord(plainOf(text:sub(1, a - 1)):lower()) or firstSkillWord(plainOf(text:sub(b + 1)):lower())
+          end
+          local n = key and skills[key]
+          if type(n) == "number" then
+            out[#out + 1] = tostring(n)
+            info.bound[#info.bound + 1] = key
+          else
+            info.unresolved = info.unresolved + 1
+          end
+          p = b + 1
+        end
+      end
+      out[#out + 1] = text:sub(p, seg.e)
+      seg.out = table.concat(out)
+    end
+  end
+  if info.unresolved > 0 then
+    for _, seg in ipairs(segs) do
+      if not seg.link then seg.out = tidyPlain(seg.out) end
+    end
+    local first, last = segs[1], segs[#segs]
+    if first and not first.link then first.out = first.out:gsub("^%s+", "") end
+    if last and not last.link then last.out = last.out:gsub("%s+$", "") end
+  end
+  local parts = {}
+  for i, seg in ipairs(segs) do parts[i] = seg.out end
+  return table.concat(parts), info
+end
+
+local function liveSkills()
+  local S = ns.Scanner
+  return (S and S.LiveSkillRanks and S.LiveSkillRanks()) or {}
+end
+Advertiser.LiveSkills = liveSkills
+
 local function clock(sec)
   sec = math.max(0, math.ceil(tonumber(sec) or 0))
   return string.format("%d:%02d", math.floor(sec / 60), sec % 60)
@@ -240,8 +344,10 @@ local function buildCtx(override)
   local st = captureStats()
   local canSend, why
   if Channel and Channel.CanSend then canSend, why = Channel.CanSend() end
+  local expanded, xinfo = Advertiser.ExpandVariables(Advertiser.GetText(), liveSkills())
   local ctx = {
-    text = Advertiser.GetText(),
+    text = expanded,
+    unresolved = xinfo.unresolved,
     channelReason = (canSend == false) and (why or "NO_TRADE") or nil,
     now = ns.Clock(),
     interval = d.interval,

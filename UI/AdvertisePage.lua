@@ -120,7 +120,8 @@ local function sourceRows(key)
   elseif key == "SERVICES" then
     local list = ns.ClassServices and ns.ClassServices.ForClass(cd.class) or {}
     for _, svc in ipairs(list) do
-      rows[#rows + 1] = { name = svc.label, insert = svc.label .. TIP_SUFFIX }
+      rows[#rows + 1] = { name = svc.label,
+        insert = svc.skill and (svc.label .. " (%sl%)" .. TIP_SUFFIX) or (svc.label .. TIP_SUFFIX) }
     end
   elseif key == "TEMPLATES" then
     for _, t in ipairs(Advertiser.Templates.List()) do
@@ -139,10 +140,20 @@ end
 ----------------------------------------------------------------------
 -- Live refresh helpers
 ----------------------------------------------------------------------
+function AdvertisePage.SkillHintText(lockRank)
+  local ex = type(lockRank) == "number" and (" (Lockpicking -> " .. lockRank .. ")") or ""
+  return "%sl% or %skill_level% = your live skill in the profession named in this ad" .. ex .. "."
+end
+
 local function boxText() return editBox and editBox:GetText() or "" end
 
+-- The one expansion seam for the page: exactly what Advertiser.buildCtx will send (AD-02 §10.2).
+local function expandedBox()
+  return Advertiser.ExpandVariables(boxText(), Advertiser.LiveSkills())
+end
+
 local function previewText()
-  local text = Util.Trim(boxText())
+  local text = Util.Trim((expandedBox()))
   local _, chanName = nil, nil
   local idx, name = Channel.Cached()
   chanName = name or "Trade"
@@ -168,7 +179,7 @@ local function refreshPreview(p)
 end
 
 local function refreshCounter(p)
-  local n = Util.VisibleLen(boxText())
+  local n = Util.VisibleLen((expandedBox()))
   p.Counter:SetText(n .. " / " .. MAX_VISIBLE)
   local token = AdvertisePage.CounterToken(n)
   W.SetColor(p.Counter, token)
@@ -190,7 +201,9 @@ local function statusContext()
   local st = ns.Capture and (ns.Capture.Stats and ns.Capture.Stats() or ns.Capture.stats)
   local d = ns.G().adDefaults or {}
   local now = ns.Clock()
+  local _, xinfo = expandedBox()
   return {
+    unresolved = xinfo.unresolved,
     state = info.state, reason = info.reason, remaining = info.remaining,
     lastOwnAge = info.lastOwnPostAt and (now - info.lastOwnPostAt) or nil,
     floor = Advertiser.FLOOR_SECONDS,
@@ -646,7 +659,7 @@ local function buildComposeCard(p)
   -- message edit box (multi-line; any tip or price is typed here: no separate suffix box, SC-6)
   local holder = W.NewFrame(card)
   W.Paint(holder, "bg0", "line")
-  holder:SetHeight(84)
+  holder:SetHeight(70)
   holder:SetPoint("TOPLEFT", p.Dropdown, "BOTTOMLEFT", 0, -8)
   holder:SetPoint("RIGHT", card, "RIGHT", -12, 0)
   local box = CreateFrame("EditBox", nil, holder)
@@ -675,11 +688,25 @@ local function buildComposeCard(p)
   editBox = box
   p.Box = box
 
+  -- %sl% hint (AD-02 §10.3): ASCII "->" only; the live example is omitted when the skill is unknown.
+  p.SkillHint = W.Text(card, "caption", "", "LEFT", "textMuted")
+  p.SkillHint:SetPoint("TOPLEFT", holder, "BOTTOMLEFT", 2, -3)
+  p.SkillHint:SetPoint("RIGHT", card, "RIGHT", -12, 0)
+  p.SkillHint:SetWordWrap(false)
+  p.SkillHint:SetHeight(14)
+  p.SkillHint:SetText(AdvertisePage.SkillHintText(Advertiser.LiveSkills().lockpicking))
+  local hintHit = CreateFrame("Frame", nil, card)
+  hintHit:SetPoint("TOPLEFT", holder, "TOPLEFT")
+  hintHit:SetPoint("BOTTOMRIGHT", p.SkillHint, "BOTTOMRIGHT")
+  hintHit:EnableMouse(true)
+  hintHit:SetFrameLevel(holder:GetFrameLevel())
+  W.AttachTooltip(holder, "Message", "%sl% or %skill_level% = your live skill in the profession named in this ad.\nIt is read when you post, so a rank-up needs no edit.")
+
   -- live preview
   local pv = W.NewFrame(card)
   W.Paint(pv, "bg0", "line")
   pv:SetHeight(56)
-  pv:SetPoint("TOPLEFT", holder, "BOTTOMLEFT", 0, -8)
+  pv:SetPoint("TOPLEFT", holder, "BOTTOMLEFT", 0, -20)
   pv:SetPoint("RIGHT", card, "RIGHT", -12, 0)
   p.PreviewBox = pv
   local m = CreateFrame("ScrollingMessageFrame", nil, pv)
