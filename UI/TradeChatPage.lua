@@ -280,7 +280,9 @@ local function buildPage(container)
   end)
   p.FilterSeg:SetPoint("LEFT", showLabel, "RIGHT", 8, 0)
   p.FilterSeg:SetActive(filterMode())
-  W.AttachTooltip(p.FilterSeg, "Show", "Trade Only hides chatter. All shows every Trade line.")
+  for _, seg in ipairs(p.FilterSeg.segs) do
+    W.AttachTooltip(seg, "Show", "Trade Only hides chatter. All shows every Trade line.")
+  end
   local prev = p.FilterSeg
 
   p.Hidden = W.Text(tb, "caption", "", "LEFT", "textMuted")

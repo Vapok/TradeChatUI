@@ -1,4 +1,4 @@
--- UI/MainWindow.lua: main window shell (AD-01 §7.2, UX §2).
+-- UI/MainWindow.lua: main window shell (AD-01 sec 7.2, UX sec 2).
 -- One named frame (TradeChatUIMainFrame), unified 5-tab strip, shared footer, first-run tip.
 -- Pages plug in through MainWindow.RegisterPage(key, builder) so FeedPage / TradeChatPage / AdvertisePage
 -- never require changes here. Persists position, size and active tab ONLY (SC-9).
@@ -78,7 +78,7 @@ local function refreshTab(key)
   relayoutTabs()
 end
 
--- Deterministic width / label centring (AD-03 §4.2): pure function of label width + badge/pip slot.
+-- Deterministic width / label centring (AD-03 sec 4.2): pure function of label width + badge/pip slot.
 relayoutTabs = function()
   local prev
   for _, def in ipairs(MW.TABS) do
@@ -318,7 +318,7 @@ function MW.SetTabCount(key, unseen, total)
   refreshTab(key)
 end
 
--- Badge n = All count in ALL mode, Relevant count in RELEVANT mode; gold when unseen relevant rows exist (AD-03 §3.4).
+-- Badge n = All count in ALL mode, Relevant count in RELEVANT mode; gold when unseen relevant rows exist (AD-03 sec 3.4).
 function MW.UpdateTabCounts()
   if not (ns.Store and ns.Store.TabCounts) then return end
   local counts = ns.Store.TabCounts()
@@ -621,7 +621,7 @@ local function buildTip(f)
   dim:SetColorTexture(0, 0, 0, 0.60)
   scrim:Hide()
 
-  -- Card: 420x266 (AD-03 §3.7; was 248), gold border + inner rule, drop shadow behind.
+  -- Card: 420x266 (AD-03 sec 3.7; was 248), gold border + inner rule, drop shadow behind.
   local tip = W.NewFrame(scrim)
   tip:SetSize(420, 266)
   tip:SetPoint("CENTER", scrim, "CENTER", 0, 0)
@@ -713,7 +713,7 @@ function MW.Create()
 
   W.AttachMedallion(f)
 
-  -- Title: snug against the medallion (right rim x=41, 6 px gap; AD-02 §5.2)
+  -- Title: snug against the medallion (right rim x=41, 6 px gap; AD-02 sec 5.2)
   if f.TitleLabel then
     f.TitleLabel:SetText(titleText())
     f.TitleLabel:ClearAllPoints()
@@ -814,7 +814,7 @@ function MW.GetActiveTab()
 end
 
 if ns.Bus then
-  ns.Bus:Register("TCUI_TAB_CHANGED", MW, function() MW.FitAdStatus() end)
+  ns.Bus:Register("TCUI_TAB_CHANGED", MW, function() applyAdStrip() end)
   ns.Bus:Register("TCUI_AD_STATE", MW, function(name, info) syncAdState(name, info) end)
   ns.Bus:Register("TCUI_SETTINGS_CHANGED", MW, function(path)
     if path == "suppressNativeTrade" or path == "*" then syncSuppressBox() end
