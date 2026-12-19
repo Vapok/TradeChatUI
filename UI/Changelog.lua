@@ -19,7 +19,7 @@ local HEADING_H = 34             -- version heading band
 local FOOTER_H = 40              -- bottom bar band
 local KIND_TOKEN = { New = "positive", Changed = "warning", Fixed = "intentWTB", Removed = "negative" }
 
-local frame, box, autoOpened, restoreMain, pending
+local frame, box, autoOpened, restoreMain, pending, clShown
 
 ----------------------------------------------------------------------
 -- Data helpers
@@ -64,6 +64,25 @@ local function resumeMainEsc()
     restoreMain = false
   end
 end
+
+-- Esc race: Blizzard's CloseSpecialWindows iterates UISpecialFrames with pairs(); re-inserting the main frame
+-- synchronously inside our OnHide lets that same loop see and close it. Defer the restore by one frame.
+local function noteShown()
+  clShown = true
+  suspendMainEsc()
+end
+
+local function noteHidden()
+  clShown = false
+  if C_Timer and C_Timer.After then
+    C_Timer.After(0, function()
+      if not clShown then resumeMainEsc() end
+    end)
+  else
+    resumeMainEsc()
+  end
+end
+Changelog._noteShown, Changelog._noteHidden = noteShown, noteHidden   -- test hooks
 
 ----------------------------------------------------------------------
 -- Write rules (BR-3/4): only an auto-open that closes with the box checked, or an explicit checkbox click, writes.
@@ -224,13 +243,13 @@ local function build()
   -- Esc: first Esc closes the Change Log only (main window's Esc entry is suspended while we are shown)
   if not indexOf(FRAME_NAME) then table.insert(UISpecialFrames, FRAME_NAME) end
   f:SetScript("OnShow", function(self)
-    suspendMainEsc()
+    noteShown()
     self:Raise()
     sf:SetVerticalScroll(0)
     updateRail()
   end)
   f:SetScript("OnHide", function()
-    resumeMainEsc()
+    noteHidden()
     onClosed()
   end)
   f:Hide()

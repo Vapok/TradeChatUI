@@ -374,7 +374,7 @@ local function buildTip(f)
     W.Colorize("gold", "I Might Buy") .. " - WTS listings that match your needs.",
     W.Colorize("gold", "Trade Chat") .. " - the live Trade scroll with a compose bar, quiet by default.",
     W.Colorize("gold", "Advertise") .. " - post your own ad. The game requires a real click, so nothing is ever auto-sent.",
-    "Trade is hidden in your default chat windows by default.",
+    "Trade is hidden from your regular chat tabs by default. Untick Hide Trade in chat windows at the bottom to bring it back.",
   }, "\n\n"))
   tip.Dont = W.CheckBox(tip, "Don't show again", nil)
   tip.Dont:SetPoint("BOTTOMLEFT", tip, "BOTTOMLEFT", 16, 16)
