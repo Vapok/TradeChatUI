@@ -10,3 +10,5 @@
 TradeChatUI.lua
 Core\Util.lua
 Core\DB.lua
+Data\Keywords.lua
+Engine\Parser.lua
