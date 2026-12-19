@@ -1,6 +1,7 @@
--- UI/FeedPage.lua: "I Can Help" / "I Might Buy" feed pages (AD-01 §7.3, UX §2.3-2.6, §2.10).
--- One shared page class, parameterised by tab key. Toolbar = search + Clear filters + Snoozed senders popover
--- (SC-3 / SC-4 kept; NO WTB/WTS/LF chips, SC-2 cut). ScrollBox + DataProvider with recycled rows (FeedRow).
+-- UI/FeedPage.lua: Selling / Buying / Services feed pages (AD-03 §3.6, UX §2.3-2.6, §2.10).
+-- One shared page class, parameterised by tab key. Each tab lists every captured listing of its category (All) or only
+-- the ones that fit this character (Relevant), switched by an All | Relevant toggle after the search box.
+-- Toolbar = search + toggle + Clear filters + Snoozed senders popover. ScrollBox + DataProvider with recycled rows (FeedRow).
 -- Stable ordering (BR-4): rows never re-sort; new rows enter at the top only when scrolled to top and the pointer
 -- is off the list, otherwise they queue behind a "N new" pill. Notifications live in the TCUI-007 launcher, not here.
 local addonName, ns = ...
@@ -14,8 +15,9 @@ local FeedPage = {}
 ns.FeedPage = FeedPage
 
 local PAGES = {
-  CAN_HELP  = { heading = "I Can Help",  field = "canHelp",   seen = "seenCanHelp" },
-  MIGHT_BUY = { heading = "I Might Buy", field = "mightBuy",  seen = "seenMightBuy" },
+  SELLING  = { heading = "Selling \226\128\148 WTS goods",             noun = "Selling",  empty = "WTS posts appear here for %d min." },
+  BUYING   = { heading = "Buying \226\128\148 WTB goods",              noun = "Buying",   empty = "WTB posts appear here for %d min." },
+  SERVICES = { heading = "Services \226\128\148 offers and requests",  noun = "Services", empty = "Crafting and class-service offers and requests appear here for %d min." },
 }
 local SEEN_DELAY = 1.5
 local SEARCH_DEBOUNCE = 0.15
@@ -26,37 +28,41 @@ local built = {}       -- key -> page frame
 ----------------------------------------------------------------------
 -- Pure-ish helpers
 ----------------------------------------------------------------------
-local function matchList(l, key)
-  local m = l.matches
-  return m and m[PAGES[key].field] or nil
+local function mode(key)
+  local f = ns.G().feedFilter
+  return (type(f) == "table" and f[key] == "RELEVANT") and "RELEVANT" or "ALL"
 end
 
 local function onPage(l, key)
-  local list = matchList(l, key)
-  return list ~= nil and #list > 0
+  return not l.hidden and ns.Store.CategoryOf(l) == key and (mode(key) == "ALL" or ns.Store.IsRelevant(l))
 end
 
-local function visibleOnPage(l, key)
-  return not l.hidden and onPage(l, key)
+-- Every match (canHelp union mightBuy) for reason text / search.
+local function allMatches(l)
+  local out, m = {}, l.matches
+  if m then
+    for _, x in ipairs(m.canHelp or {}) do out[#out + 1] = x end
+    for _, x in ipairs(m.mightBuy or {}) do out[#out + 1] = x end
+  end
+  return out
 end
-
-local function isSeen(l, key) return l[PAGES[key].seen] and true or false end
 
 -- Counts for tab badges: independent of whether the page frame exists yet.
 function FeedPage.Counts(key)
-  local unseen, total = 0, 0
-  for _, l in ipairs(ns.Store.Iterate(function(x) return visibleOnPage(x, key) end)) do
-    total = total + 1
-    if not isSeen(l, key) then unseen = unseen + 1 end
-  end
-  return unseen, total
+  local c = ns.Store.TabCounts()[key]
+  if not c then return 0, 0 end
+  return c.unseen, (mode(key) == "ALL") and c.all or c.relevant
 end
 
 local function updateTabCounts()
-  if not (MW and MW.SetTabCount) then return end
-  for key in pairs(PAGES) do
-    local unseen, total = FeedPage.Counts(key)
-    MW.SetTabCount(key, unseen, total)
+  if MW and MW.UpdateTabCounts then MW.UpdateTabCounts() end
+  local counts = ns.Store.TabCounts()
+  for key, page in pairs(built) do
+    local c = counts[key]
+    if page.Toggle and c then
+      page.Toggle:SetLabel("ALL", string.format("All (%d)", c.all))
+      page.Toggle:SetLabel("RELEVANT", string.format("Relevant (%d)", c.relevant))
+    end
   end
 end
 
@@ -66,7 +72,7 @@ function FeedPage.Matches(l, key, needle)
   local hay = {}
   hay[#hay + 1] = (l.parsed and l.parsed.plain) or ns.Util.PlainText(l.text)
   hay[#hay + 1] = ns.Names.Display(l.sender)
-  for _, m in ipairs(matchList(l, key) or {}) do
+  for _, m in ipairs(allMatches(l)) do
     local def = FeedRow.REASONS[m.category]
     hay[#hay + 1] = def and def.label or tostring(m.category or "")
     hay[#hay + 1] = tostring(m.detail or "")
@@ -133,16 +139,12 @@ local function openWatchlist()
   if ns.OpenWatchlist then ns.OpenWatchlist() elseif ns.OpenOptions then ns.OpenOptions() end
 end
 
-local function showEmpty(page, totalOnPage, filteredCount)
+local function showEmpty(page, totalOnPage, filteredCount, allCount)
   local e, key = page.Empty, page.key
   if filteredCount > 0 then e:Hide() return end
+  local def = PAGES[key]
   e.Button:Hide()
   e.Button2:Hide()
-  local captured = 0
-  if ns.Store and ns.Store.CountVisible then
-    local ok, n = pcall(ns.Store.CountVisible)
-    if ok and type(n) == "number" then captured = n end
-  end
   if totalOnPage > 0 then   -- listings exist but the search filters them all out (SC-3)
     e.Icon:SetTexture(W.TEX.search)
     e.Icon:SetVertexColor(C.textMuted[1], C.textMuted[2], C.textMuted[3], 1)
@@ -157,13 +159,13 @@ local function showEmpty(page, totalOnPage, filteredCount)
     e.Title:SetText("Trade channel not joined")
     e.Body:SetText("Trade chat only works in capital cities / trade hubs.\n"
       .. "Listings already captured stay visible until they expire.")
-  elseif captured > 0 and (key == "CAN_HELP" or key == "MIGHT_BUY") then
-    -- Listings were captured but none fit this character (TCUI-011 AC-1)
+  elseif mode(key) == "RELEVANT" and allCount > 0 then
+    -- Listings exist in this tab but none fit this character (TCUI-011 AC-1)
     e.Icon:SetTexture(ICON_NOTE)
     e.Icon:SetVertexColor(1, 1, 1, 1)
-    e.Title:SetText("No Trade listings match you yet")
+    e.Title:SetText(string.format("No %s listings match you yet", def.noun))
     local lines = {
-      string.format("%d listings captured from Trade \226\128\148 none fit your professions, class services, bag items or watchlist right now.", captured),
+      string.format("%d listings in %s right now \226\128\148 none fit your professions, class services, bag items or watchlist. Switch to All to see them.", allCount, def.noun),
     }
     local profs = ns.C().professions
     if unscannedProfessions() or type(profs) ~= "table" or next(profs) == nil then
@@ -178,20 +180,12 @@ local function showEmpty(page, totalOnPage, filteredCount)
     e.Button.action = "tradechat"
     e.Button:Show()
     e.Button2:Show()
-  elseif key == "MIGHT_BUY" then
-    e.Icon:SetTexture(ICON_NOTE)
-    e.Icon:SetVertexColor(1, 1, 1, 1)
-    e.Title:SetText("No matches yet")
-    e.Body:SetText("Watchlist, unlearned recipes and mats show up here.")
-    e.Button:SetText("Open Watchlist...")
-    e.Button.action = "watchlist"
-    e.Button:Show()
   else
     e.Icon:SetTexture(ICON_BUBBLE)
     e.Icon:SetVertexColor(1, 1, 1, 1)
-    e.Title:SetText("Nothing to help with right now")
+    e.Title:SetText(string.format("Nothing in %s right now", def.noun))
     local lines = {
-      string.format("Matching WTB / LF requests appear here for %d min.", ttlMinutes()),
+      string.format(def.empty, ttlMinutes()),
       string.format("%d chatter lines dropped so far this session.", (ns.Capture and ns.Capture.stats and ns.Capture.stats.dropped) or 0),
     }
     if unscannedProfessions() then
@@ -288,7 +282,7 @@ end
 function FeedPage.Sync(page, mode)
   if not page.ScrollBox then return end
   local key = page.key
-  local all = ns.Store.Iterate(function(l) return visibleOnPage(l, key) end)
+  local all = ns.Store.Iterate(function(l) return onPage(l, key) end)
   local needle = page.search or ""
   local wanted, wantSet = {}, {}
   for _, l in ipairs(all) do
@@ -333,7 +327,7 @@ function FeedPage.Sync(page, mode)
 
   -- header texts / pills
   local unseen, total = 0, #all
-  for _, l in ipairs(all) do if not isSeen(l, key) then unseen = unseen + 1 end end
+  for _, l in ipairs(all) do if ns.Store.IsRelevant(l) and not l.seen then unseen = unseen + 1 end end
   page.Card.RightText:SetText(string.format("%d new  -  rows expire after %s", unseen, FeedRow.FormatClock(ns.G().ttl or 300)))
   page.Showing:SetText(string.format("Showing %d of %d", #wanted, total))
   page.hasPending = pending > 0
@@ -345,13 +339,26 @@ function FeedPage.Sync(page, mode)
 
   local snoozed = #ns.Store.ListSnoozed()
   page.SnoozedButton:SetText(string.format("Snoozed senders (%d)", snoozed))
-  local hidden = #ns.Store.Iterate(function(l) return l.hidden == "snooze" and onPage(l, key) end)
-  page.HintStrip:SetShown(hidden > 0)
+  local counts = ns.Store.TabCounts()[key] or { all = 0, relevant = 0 }
+  local hidden = #ns.Store.Iterate(function(l) return l.hidden == "snooze" and ns.Store.CategoryOf(l) == key
+    and (mode(key) == "ALL" or ns.Store.IsRelevant(l)) end)
+  local parts = {}
+  if mode(key) == "ALL" and counts.relevant > 0 then
+    parts[#parts + 1] = string.format("%d of %d listings match you. Switch to Relevant to hide the other %d.",
+      counts.relevant, counts.all, counts.all - counts.relevant)
+  end
   if hidden > 0 then
-    page.HintStrip.Text:SetText(string.format("%d listing%s hidden - sender snoozed", hidden, hidden == 1 and "" or "s"))
+    parts[#parts + 1] = string.format("%d listing%s hidden - sender snoozed", hidden, hidden == 1 and "" or "s")
+  end
+  page.HintStrip:SetShown(#parts > 0)
+  if #parts > 0 then page.HintStrip.Text:SetText(table.concat(parts, "  \194\183  ")) end
+  if page.Toggle then
+    page.Toggle:SetActive(mode(key))
+    page.Toggle:SetLabel("ALL", string.format("All (%d)", counts.all))
+    page.Toggle:SetLabel("RELEVANT", string.format("Relevant (%d)", counts.relevant))
   end
   refreshPopover(page)
-  showEmpty(page, total, #wanted)
+  showEmpty(page, total, #wanted, counts.all)
 
   -- schedule "seen" marking for what is on screen
   if unseen > 0 and page:IsVisible() and not page.seenTimer then
@@ -361,7 +368,7 @@ function FeedPage.Sync(page, mode)
       if not page:IsVisible() then return end
       local changed = false
       for _, l in ipairs(page.order or {}) do
-        if not isSeen(l, key) and onPage(l, key) then l[PAGES[key].seen] = true; changed = true end
+        if ns.Store.IsRelevant(l) and not l.seen then l.seen = true; changed = true end
       end
       if changed and ns.Bus then ns.Bus:Fire("TCUI_LISTINGS_CHANGED", "seen") end
     end)
@@ -393,7 +400,7 @@ local function buildPage(container, key)
   tb:SetPoint("TOPRIGHT", page, "TOPRIGHT", 0, 0)
   page.Toolbar = tb
 
-  page.Search = W.EditBox(tb, 420, 28, "Search items, senders, reasons...")
+  page.Search = W.EditBox(tb, 240, 28, "Search items, senders, reasons...")
   page.Search:SetPoint("LEFT", tb, "LEFT", 0, 0)
   page.Search:SetMaxLetters(80)
   page.Search.Icon = page.Search:CreateTexture(nil, "OVERLAY")   -- magnifier inside the box (F4)
@@ -420,8 +427,16 @@ local function buildPage(container, key)
     end)
   end)
 
+  page.Toggle = W.Segmented(tb, { { "ALL", "All" }, { "RELEVANT", "Relevant" } }, function(v)
+    ns.DB.Set("feedFilter." .. key, v)
+    FeedPage.Sync(page, "reset")
+    updateTabCounts()
+  end)
+  page.Toggle:SetPoint("LEFT", page.Search, "RIGHT", 8, 0)
+  page.Toggle:SetActive(mode(key))
+
   page.ClearBtn = W.Button(tb, "Clear filters", "normal", 92, 28)
-  page.ClearBtn:SetPoint("LEFT", page.Search, "RIGHT", 8, 0)
+  page.ClearBtn:SetPoint("LEFT", page.Toggle, "RIGHT", 8, 0)
   page.ClearBtn:Hide()
   page.ClearBtn:SetScript("OnClick", function() page.Search:SetText(""); page.Search:ClearFocus() end)
 

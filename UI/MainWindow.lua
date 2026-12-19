@@ -1,5 +1,5 @@
 -- UI/MainWindow.lua: main window shell (AD-01 §7.2, UX §2).
--- One named frame (TradeChatUIMainFrame), unified 4-tab strip, shared footer, first-run tip.
+-- One named frame (TradeChatUIMainFrame), unified 5-tab strip, shared footer, first-run tip.
 -- Pages plug in through MainWindow.RegisterPage(key, builder) so FeedPage / TradeChatPage / AdvertisePage
 -- never require changes here. Persists position, size and active tab ONLY (SC-9).
 local addonName, ns = ...
@@ -15,14 +15,16 @@ local DEFAULT_W, DEFAULT_H = 1000, 600
 local MIN_W, MIN_H, MAX_W, MAX_H = 760, 400, 1400, 1000
 
 MW.TABS = {
-  { key = "CAN_HELP",   label = "I Can Help" },
-  { key = "MIGHT_BUY",  label = "I Might Buy" },
+  { key = "SELLING",    label = "Selling" },
+  { key = "BUYING",     label = "Buying" },
+  { key = "SERVICES",   label = "Services" },
   { key = "TRADE_CHAT", label = "Trade Chat" },
   { key = "ADVERTISE",  label = "Advertise" },
 }
 local TAB_INDEX = {}
 for i, t in ipairs(MW.TABS) do TAB_INDEX[t.key] = i end
 
+local FEED_TABS = { SELLING = true, BUYING = true, SERVICES = true }
 local frame            -- built lazily
 local tabButtons = {}  -- key -> button
 local tabCounts = {}   -- key -> { unseen, total }
@@ -65,7 +67,7 @@ local function refreshTab(key)
   local b = tabButtons[key]
   if not b then return end
   b:SetActive(key == activeKey)
-  if key == "CAN_HELP" or key == "MIGHT_BUY" then
+  if FEED_TABS[key] then
     local c = tabCounts[key]
     b:SetCount(c and c.unseen or 0, c and c.total or 0)
   end
@@ -155,6 +157,20 @@ end
 function MW.SetTabCount(key, unseen, total)
   tabCounts[key] = { unseen = unseen or 0, total = total or 0 }
   refreshTab(key)
+end
+
+-- Badge n = All count in ALL mode, Relevant count in RELEVANT mode; gold when unseen relevant rows exist (AD-03 §3.4).
+function MW.UpdateTabCounts()
+  if not (ns.Store and ns.Store.TabCounts) then return end
+  local counts = ns.Store.TabCounts()
+  local filters = ns.G().feedFilter
+  for key in pairs(FEED_TABS) do
+    local c = counts[key]
+    if c then
+      local relevantMode = type(filters) == "table" and filters[key] == "RELEVANT"
+      MW.SetTabCount(key, c.unseen, relevantMode and c.relevant or c.all)
+    end
+  end
 end
 
 ----------------------------------------------------------------------
@@ -292,7 +308,7 @@ local function buildFooter(f)
     "Trade listings seen from all players within the listing lifetime (snoozed senders excluded). Click to open Trade Chat.")
   ft.Captured:SetScript("OnMouseUp", function() MW.SelectTab("TRADE_CHAT") end)
   ft.Matches = statCell(ft, "YOUR MATCHES", ft.Captured, 6, 100,
-    "Captured listings that match you: services you can offer (professions, class spells, recipes, bag items) or things on your watchlist. These fill the I Can Help and I Might Buy tabs.")
+    "Captured listings that match you (professions, class services, recipes, bag items, watchlist). The Relevant filter on Selling, Buying and Services shows only these.")
 
   ft.Suppress = W.Checkbox(ft, "Hide Trade in chat windows", function(on)
     ns.DB.Set("suppressNativeTrade", on)
@@ -346,9 +362,9 @@ local function buildTip(f)
   dim:SetColorTexture(0, 0, 0, 0.60)
   scrim:Hide()
 
-  -- Card: 420x248 (AD-02 O-A1), gold border + inner rule, drop shadow behind.
+  -- Card: 420x266 (AD-03 §3.7; was 248), gold border + inner rule, drop shadow behind.
   local tip = W.NewFrame(scrim)
-  tip:SetSize(420, 248)
+  tip:SetSize(420, 266)
   tip:SetPoint("CENTER", scrim, "CENTER", 0, 0)
   tip:SetFrameLevel(scrim:GetFrameLevel() + 2)
   W.Paint(tip, "bg1", { 0.851, 0.678, 0.2, 1 }, "card")
@@ -376,12 +392,13 @@ local function buildTip(f)
   tip.Body:SetJustifyV("TOP")
   tip.Body:SetWordWrap(true)
   tip.Body:SetText(table.concat({
-    W.Colorize("gold", "I Can Help") .. " - WTB / LF requests you can fill.",
-    W.Colorize("gold", "I Might Buy") .. " - WTS listings that match your needs.",
+    W.Colorize("gold", "Selling / Buying") .. " \226\128\148 WTS and WTB goods from all of Trade.",
+    W.Colorize("gold", "Services") .. " \226\128\148 Crafting and class services, offers (WTS / LFW) and requests (LF / WTB).",
+    W.Colorize("gold", "All | Relevant") .. " \226\128\148 Relevant keeps only rows that fit you; matches are gold in All.",
     W.Colorize("gold", "Trade Chat") .. " - the live Trade scroll with a compose bar, quiet by default.",
     W.Colorize("gold", "Advertise") .. " - post your own ad. The game requires a real click, so nothing is ever auto-sent.",
     "Trade is hidden from your regular chat tabs by default. Untick Hide Trade in chat windows at the bottom to bring it back.",
-  }, "\n\n"))
+  }, "\n"))   -- single breaks: 6 entries (~11 wrapped lines) must clear the footer controls at 266 high
   tip.Dont = W.CheckBox(tip, "Don't show again", nil)
   tip.Dont:SetPoint("BOTTOMLEFT", tip, "BOTTOMLEFT", 16, 16)
   tip.Dont:SetChecked(true)
@@ -501,7 +518,7 @@ function MW.Create()
 
   f:SetScript("OnShow", function(self)
     if not activeKey or not pages[activeKey] then
-      MW.SelectTab(windowDB().tab or "CAN_HELP")
+      MW.SelectTab(windowDB().tab or "SELLING")
     end
     if not ns.G().firstRunDone then self.Tip:Show() end
     syncSuppressBox()
