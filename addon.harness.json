@@ -21,6 +21,7 @@
   "qa_rules_module": "",
   "run_test_suites_in_qa": true,
   "test_suites": [
-    "../Harness/projects/TradeChatUI/tests/test_tcui001_engine.lua"
+    "../Harness/projects/TradeChatUI/tests/test_tcui001_engine.lua",
+    "../Harness/projects/TradeChatUI/tests/test_tcui003_relevance.lua"
   ]
 }

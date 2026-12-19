@@ -11,9 +11,12 @@ TradeChatUI.lua
 Core\Util.lua
 Core\DB.lua
 Data\Keywords.lua
+Data\ClassServices.lua
 Engine\Parser.lua
 Engine\Store.lua
 Engine\RawBuffer.lua
 Engine\Channel.lua
 Engine\Capture.lua
+Profile\Relevance.lua
+Profile\Scanner.lua
 Core\SelfTest.lua
