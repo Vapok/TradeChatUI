@@ -107,6 +107,7 @@ local RELEVANCE = {
   { "knownRecipes",     "Known recipes & enchants",      "Listings asking for a recipe or enchant you know." },
   { "classServices",    "Class services",                "Listings asking for a service your class can provide (portals, summons...)." },
   { "bagItems",         "Items in my bags",              "Listings asking for something you are carrying and can trade." },
+  { "professionServices", "Profession requests",         "Requests for a profession you have (LF enchanter, LF blacksmith...)." },
   { "watchlist",        "Watchlist",                     "Sellers offering something on your Watchlist." },
   { "unlearnedRecipes", "Unlearned recipes",             "Sellers offering a recipe you have not learned." },
   { "professionMats",   "Profession materials",          "Sellers offering materials your professions use." },
@@ -170,7 +171,7 @@ local function build(child)
         if ns.Bus then ns.Bus:Fire("TCUI_PROFILE_CHANGED", "toggles") end   -- feed re-scores immediately
       end), 14, 36 + (i - 1) * 24)
   end
-  note(rel, "The first three feed \"I Can Help\"; the rest feed \"I Might Buy\".", 14, 36 + #RELEVANCE * 24 + 2)
+  note(rel, "The first four feed \"I Can Help\"; the rest feed \"I Might Buy\".", 14, 36 + #RELEVANCE * 24 + 2)
   y = y + 52 + #RELEVANCE * 24 + 20 + 10
 
   -- Trade Chat tab --------------------------------------------------

@@ -10,7 +10,7 @@ local Relevance = {}
 ns.Relevance = Relevance
 
 Relevance.DEFAULT_TOGGLES = {
-  knownRecipes = true, classServices = true, bagItems = true, watchlist = true,
+  knownRecipes = true, classServices = true, bagItems = true, watchlist = true, professionServices = true,
   unlearnedRecipes = true, professionMats = true, classItems = false,
 }
 
@@ -92,10 +92,11 @@ local function prepare(profile)
     profile = profile, class = profile.class, level = tonumber(profile.level) or 1,
     knownByName = {}, knownByID = {}, outputKnown = {}, unlearnedPhrase = {}, unlearnedNames = {},
     mats = {}, bags = profile.bags or {}, bank = (profile.bank and profile.bank.items) or {},
-    watch = {}, services = {},
+    watch = {}, services = {}, profNames = {},
   }
   local profs = type(profile.professions) == "table" and profile.professions or {}
   for _, prof in pairs(profs) do
+    if type(prof.name) == "string" and prof.name ~= "" then P.profNames[prof.name] = true end
     for rid, name in pairs(prof.known or {}) do
       P.knownByID[rid] = name
       local n = norm(name)
@@ -176,6 +177,13 @@ local function ruleService(P, ctx)
       end
       return match("CLASS_SERVICE", detail, "Class service: " .. s.svc.label)
     end
+  end
+end
+
+-- LF intent ONLY (conservative: a WTB for "enchanting mats" must not match). Names come from the login profession list.
+local function ruleProfession(P, ctx)
+  for _, name in ipairs(ctx.professionsSorted) do
+    if P.profNames[name] then return match("PROFESSION", name, "You have: " .. name) end
   end
 end
 
@@ -273,7 +281,11 @@ function Relevance.NewScorer(profile, toggles, itemInfoFn)
     local list, set = buildGrams(plain)
     local ids, idSet = {}, {}
     for _, id in ipairs(parsed.itemIDs or {}) do ids[#ids + 1] = id; idSet[id] = true end
-    local ctx = { gramList = list, gramSet = set, itemIDs = ids, idSet = idSet, links = parsed.links or {} }
+    local profsSorted = {}
+    for name in pairs(parsed.professions or {}) do profsSorted[#profsSorted + 1] = name end
+    table.sort(profsSorted)
+    local ctx = { gramList = list, gramSet = set, itemIDs = ids, idSet = idSet, links = parsed.links or {},
+                  professionsSorted = profsSorted }
     local pending = result.pending
 
     if intents.WTB or intents.LF then   -- Can Help (every recorded intent is evaluated: O-4)
@@ -281,6 +293,9 @@ function Relevance.NewScorer(profile, toggles, itemInfoFn)
       local m
       if enabled(toggles, "knownRecipes") then m = ruleKnown(P, ctx); if m then ch[#ch + 1] = m end end
       if enabled(toggles, "classServices") then m = ruleService(P, ctx); if m then ch[#ch + 1] = m end end
+      if intents.LF and enabled(toggles, "professionServices") then
+        m = ruleProfession(P, ctx); if m then ch[#ch + 1] = m end
+      end
       if enabled(toggles, "bagItems") then m = ruleBag(P, ctx, infoFn); if m then ch[#ch + 1] = m end end
     end
     if intents.WTS then
