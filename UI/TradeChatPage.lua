@@ -272,29 +272,16 @@ local function buildPage(container)
 
   local showLabel = W.Text(tb, "label", "Show", "LEFT", "textMuted")
   showLabel:SetPoint("LEFT", tb, "LEFT", 4, 0)
-  p.FilterButtons = {}
-  local function styleFilter()
-    local mode = filterMode()
-    for key, b in pairs(p.FilterButtons) do
-      b:SetActive(key == mode)
-    end
-  end
-  local prev
-  for _, def in ipairs({ { "TRADE_ONLY", "Trade Only" }, { "ALL", "All" } }) do
-    local b = W.Tab(tb, "pill", def[2])
-    b:SetWidth(def[1] == "ALL" and 62 or 108)
-    b:SetPoint("LEFT", prev or showLabel, "RIGHT", prev and 0 or 8, 0)
-    b:SetScript("OnClick", function()
-      if filterMode() == def[1] then return end
-      ns.DB.Set("tradeChat.filter", def[1])
-      styleFilter()
-      render(p)
-    end)
-    p.FilterButtons[def[1]] = b
-    prev = b
-  end
-  W.AttachTooltip(p.FilterButtons.TRADE_ONLY, "Show", "Trade Only hides chatter. All shows every Trade line.")
-  W.AttachTooltip(p.FilterButtons.ALL, "Show", "Trade Only hides chatter. All shows every Trade line.")
+  p.FilterSeg = W.Segmented(tb, { { "TRADE_ONLY", "Trade Only" }, { "ALL", "All" } }, function(key)
+    if filterMode() == key then return end
+    ns.DB.Set("tradeChat.filter", key)
+    p.FilterSeg:SetActive(filterMode())
+    render(p)
+  end)
+  p.FilterSeg:SetPoint("LEFT", showLabel, "RIGHT", 8, 0)
+  p.FilterSeg:SetActive(filterMode())
+  W.AttachTooltip(p.FilterSeg, "Show", "Trade Only hides chatter. All shows every Trade line.")
+  local prev = p.FilterSeg
 
   p.Hidden = W.Text(tb, "caption", "", "LEFT", "textMuted")
   p.Hidden:SetPoint("LEFT", prev, "RIGHT", 12, 0)
@@ -445,12 +432,11 @@ local function buildPage(container)
     if not p.rendered then render(p) else updateJump(p); updateCounts(p) end
     refreshCompose(p)
     updateCounter(p)
-    styleFilter()
+    p.FilterSeg:SetActive(filterMode())
     if dotEnabled() then scheduleDotClear() else clearDot() end
   end
   function p:OnTabHidden() p.Box:ClearFocus() end
 
-  styleFilter()
   refreshCompose(p)
   return p
 end
