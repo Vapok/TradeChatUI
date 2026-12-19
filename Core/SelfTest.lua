@@ -1,0 +1,128 @@
+-- Core/SelfTest.lua: /tcui test (AD-01 §10.2, 001 BR-7 / AC-8). Runs canned fixtures through the LIVE Parser and
+-- SCRATCH Store / RawBuffer instances (never the session store). Environment probes are informational only.
+-- Never sends chat.
+local addonName, ns = ...
+
+local SelfTest = {}
+ns.SelfTest = SelfTest
+
+local LINEN = "|cff9d9d9d|Hitem:1251::::::::60:::::|h[Linen Bandage]|h|r"
+local LOTUS = "|cffffffff|Hitem:13468::::::::60:::::|h[Black Lotus]|h|r"
+
+-- AD-01 §5.2 fixture contract: { text, primary, stored, tag, intents }
+local FIXTURES = {
+  { "WTS " .. LINEN .. " x20 cheap pst",       "WTS",     true,  "trade",   { "WTS" } },
+  { "anyone seen the new boss lol",             "CHATTER", false, "chatter", {} },
+  { "WTS [A] / WTB [B]",                        "WTS",     true,  "trade",   { "WTS", "WTB" } },
+  { "LF enchanter for crusader",                "LF",      true,  "trade",   { "LF" } },
+  { "LF2M DM tank and heals",                   "CHATTER", false, "chatter", {} },
+  { "WTB Elixir of Agility x5",                 "WTB",     true,  "trade",   { "WTB" } },
+  { LOTUS .. " where to farm?",                 "CHATTER", false, "trade",   {} },
+}
+
+local function setEq(got, want)
+  for _, k in ipairs(want) do if not (got and got[k]) then return false end end
+  local n = 0
+  for _ in pairs(got or {}) do n = n + 1 end
+  return n == #want
+end
+
+-- Each group returns ok, detail. Pure over the injected scratch instances.
+function SelfTest.RunParser()
+  local P = ns.Parser
+  local passed = 0
+  local fails = {}
+  for i, f in ipairs(FIXTURES) do
+    local ok, p = pcall(P.Classify, f[1])
+    local good = ok and type(p) == "table" and p.primary == f[2] and setEq(p.intents, f[5])
+    if good then
+      local tag = (p.primary ~= "CHATTER" or p.hasLink) and "trade" or "chatter"
+      local stored = p.primary ~= "CHATTER"
+      good = tag == f[4] and stored == f[3]
+    end
+    if good then passed = passed + 1 else fails[#fails + 1] = i end
+  end
+  return passed == #FIXTURES, passed, #FIXTURES, fails
+end
+
+function SelfTest.RunTTL()
+  local clock, now = 1000, 1700000000
+  local s = ns.Store.New({ clock = function() return clock end, now = function() return now end, ttl = 10 })
+  local p = ns.Parser.Classify("WTB Elixir of Agility x5")
+  local l = s:Upsert(p, { sender = "Test Sender", text = "WTB Elixir of Agility x5" })
+  if not l or s:Count() ~= 1 then return false end
+  clock = clock + 9
+  if s:Sweep() ~= 0 or s:Count() ~= 1 then return false end
+  clock = clock + 2
+  return s:Sweep() == 1 and s:Count() == 0
+end
+
+function SelfTest.RunDedup()
+  local clock = 1000
+  local s = ns.Store.New({ clock = function() return clock end, now = function() return 0 end, ttl = 300 })
+  local text = "WTS " .. LINEN .. " x20 cheap pst"
+  local p = ns.Parser.Classify(text)
+  local a = s:Upsert(p, { sender = "Test Sender", text = text })
+  clock = clock + 5
+  local b = s:Upsert(ns.Parser.Classify("WTS " .. LINEN .. " x20 pm me"), { sender = "Test-Sender", text = text })
+  local c = s:Upsert(p, { sender = "Other Person", text = text })
+  return a ~= nil and a == b and a.repeatCount == 2 and s:Count() == 2 and c ~= nil and c ~= a
+end
+
+function SelfTest.RunBuffer()
+  local rb = ns.RawBuffer.New(100)
+  for i = 1, 120 do
+    rb:Push({ text = "m" .. i, isTrade = (i % 2 == 0) })
+  end
+  if rb:Count() ~= 100 then return false end
+  local arr = rb:ToArray()
+  if arr[1].text ~= "m21" or arr[100].text ~= "m120" then return false end
+  if arr[100].tag ~= "trade" or arr[99].tag ~= "chatter" then return false end
+  local vis, hidden = rb:Filtered("TRADE_ONLY")
+  return #vis == 50 and hidden == 50
+end
+
+local function yn(v) return v and "yes" or "no" end
+
+-- Informational, non-failing probes.
+function SelfTest.Probes()
+  local out = {}
+  local idx, reason, name = ns.Channel.State()
+  out[#out + 1] = "Trade index: " .. (idx and (tostring(idx) .. " (" .. tostring(name) .. ")") or ("none (" .. tostring(reason) .. ")"))
+
+  local zone = "?"
+  local ci = rawget(_G, "C_ChatInfo")
+  if name and ci and ci.GetChannelInfoFromIdentifier then
+    local ok, info = pcall(ci.GetChannelInfoFromIdentifier, name)
+    if ok and type(info) == "table" then zone = tostring(info.zoneChannelID) end
+  end
+  out[#out + 1] = "zoneChannelID: " .. zone .. " (expected " .. ns.Channel.TRADE_ZONE_CHANNEL_ID .. ")"
+
+  local lock = "n/a"
+  if ci and ci.InChatMessagingLockdown then
+    local ok, v = pcall(ci.InChatMessagingLockdown)
+    lock = ok and yn(v) or "error"
+  end
+  out[#out + 1] = "InChatMessagingLockdown: " .. lock
+  local util = rawget(_G, "ChatFrameUtil")
+  out[#out + 1] = "ChatFrameUtil.InsertLink: " .. yn(util and util.InsertLink)
+  out[#out + 1] = "Native suppression: " .. (ns.Capture.IsSuppressing() and "on" or "off")
+  local st = ns.Capture.stats
+  out[#out + 1] = ("Capture: seen %d \194\183 locked %d \194\183 chatter %d"):format(st.seen, st.locked, st.chatter)
+  local okSend, why = ns.Channel.CanSend()
+  out[#out + 1] = "CanSend: " .. (okSend and "yes" or ("no (" .. tostring(why) .. ")"))
+  return out
+end
+
+function SelfTest.Run()
+  local pOK, pN, pT = SelfTest.RunParser()
+  local ttl, dedup, buf = SelfTest.RunTTL(), SelfTest.RunDedup(), SelfTest.RunBuffer()
+  local function word(b) return b and "PASS" or "FAIL" end
+  local line = ("TradeChatUI self-test: Parser %s (%d/%d) \194\183 TTL %s \194\183 Dedup %s \194\183 Buffer %s"):format(
+    word(pOK), pN, pT, word(ttl), word(dedup), word(buf))
+  ns.Print(line)
+  for _, p in ipairs(SelfTest.Probes()) do ns.Print("  " .. p) end
+  return pOK and ttl and dedup and buf, line
+end
+
+ns.commands.test = function() SelfTest.Run() end
