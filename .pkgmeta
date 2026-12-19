@@ -1,0 +1,6 @@
+package-as: TradeChatUI
+
+ignore:
+  - addon.harness.json
+  - CLAUDE.md
+  - .gitattributes

@@ -1,0 +1,8 @@
+## Interface: 16001
+## AllowLoadGameType: standard, camelot
+## Title: TradeChatUI
+## Notes: World of Warcraft: Forever addon
+## Author: Vapok
+## Version: 0.1.0
+
+TradeChatUI.lua

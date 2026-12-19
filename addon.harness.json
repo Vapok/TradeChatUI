@@ -1,0 +1,22 @@
+{
+  "slug": "TradeChatUI",
+  "display_name": "TradeChatUI",
+  "ticket_prefix": "TCUI",
+  "toc_file": "TradeChatUI.toc",
+  "saved_variables": [
+    "TradeChatUIDB"
+  ],
+  "self_test_command": "/tcui test",
+  "github_repo": "Vapok/TradeChatUI",
+  "curseforge": {
+    "project_id": "",
+    "slug": "tradechatui",
+    "game_version_id": 17053
+  },
+  "reference_repos": [
+    "/home/vapok/Games/battlenet/drive_c/Program Files (x86)/World of Warcraft/_forever_/BlizzardInterfaceCode",
+    "../CommunityDKPForever"
+  ],
+  "qa_rules_module": "",
+  "test_suites": []
+}
