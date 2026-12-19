@@ -1,0 +1,486 @@
+-- UI/FeedPage.lua: "I Can Help" / "I Might Buy" feed pages (AD-01 §7.3, UX §2.3-2.6, §2.10).
+-- One shared page class, parameterised by tab key. Toolbar = search + Clear filters + Snoozed senders popover
+-- (SC-3 / SC-4 kept; NO WTB/WTS/LF chips, SC-2 cut). ScrollBox + DataProvider with recycled rows (FeedRow).
+-- Stable ordering (BR-4): rows never re-sort; new rows enter at the top only when scrolled to top and the pointer
+-- is off the list, otherwise they queue behind a "N new" pill. Notifications live in the TCUI-007 launcher, not here.
+local addonName, ns = ...
+
+local W = ns.W
+local C = W.C
+local FeedRow = ns.FeedRow
+local MW = ns.MainWindow
+
+local FeedPage = {}
+ns.FeedPage = FeedPage
+
+local PAGES = {
+  CAN_HELP  = { heading = "I Can Help",  field = "canHelp",   seen = "seenCanHelp" },
+  MIGHT_BUY = { heading = "I Might Buy", field = "mightBuy",  seen = "seenMightBuy" },
+}
+local SEEN_DELAY = 1.5
+local SEARCH_DEBOUNCE = 0.15
+local POPOVER_ROWS = 8
+
+local built = {}       -- key -> page frame
+
+----------------------------------------------------------------------
+-- Pure-ish helpers
+----------------------------------------------------------------------
+local function matchList(l, key)
+  local m = l.matches
+  return m and m[PAGES[key].field] or nil
+end
+
+local function onPage(l, key)
+  local list = matchList(l, key)
+  return list ~= nil and #list > 0
+end
+
+local function visibleOnPage(l, key)
+  return not l.hidden and onPage(l, key)
+end
+
+local function isSeen(l, key) return l[PAGES[key].seen] and true or false end
+
+-- Counts for tab badges: independent of whether the page frame exists yet.
+function FeedPage.Counts(key)
+  local unseen, total = 0, 0
+  for _, l in ipairs(ns.Store.Iterate(function(x) return visibleOnPage(x, key) end)) do
+    total = total + 1
+    if not isSeen(l, key) then unseen = unseen + 1 end
+  end
+  return unseen, total
+end
+
+local function updateTabCounts()
+  if not (MW and MW.SetTabCount) then return end
+  for key in pairs(PAGES) do
+    local unseen, total = FeedPage.Counts(key)
+    MW.SetTabCount(key, unseen, total)
+  end
+end
+
+-- Search predicate: one lowercase substring over plain text, sender and reason text (SC-3).
+function FeedPage.Matches(l, key, needle)
+  if needle == nil or needle == "" then return true end
+  local hay = {}
+  hay[#hay + 1] = (l.parsed and l.parsed.plain) or ns.Util.PlainText(l.text)
+  hay[#hay + 1] = ns.Names.Display(l.sender)
+  for _, m in ipairs(matchList(l, key) or {}) do
+    local def = FeedRow.REASONS[m.category]
+    hay[#hay + 1] = def and def.label or tostring(m.category or "")
+    hay[#hay + 1] = tostring(m.detail or "")
+    hay[#hay + 1] = tostring(m.sentence or "")
+  end
+  return table.concat(hay, "\n"):lower():find(needle, 1, true) ~= nil
+end
+
+local function titleCase(key)
+  return (tostring(key):gsub("(%a)([%w']*)", function(a, b) return a:upper() .. b end))
+end
+
+local function unscannedProfessions()
+  local profs = ns.C().professions
+  if type(profs) ~= "table" then return false end
+  for _, p in pairs(profs) do
+    if type(p) == "table" and (p.scannedAt or 0) == 0 then return true end
+  end
+  return false
+end
+
+local function inTradeChannel()
+  if not (ns.Channel and ns.Channel.State) then return true end
+  local idx = ns.Channel.State()
+  return idx ~= nil
+end
+
+local function ttlMinutes()
+  return math.max(1, math.floor((ns.G().ttl or 300) / 60 + 0.5))
+end
+
+----------------------------------------------------------------------
+-- Empty state (UX §2.10)
+----------------------------------------------------------------------
+local ICON_BUBBLE = "Interface\\ChatFrame\\UI-ChatIcon-Chat-Up"
+local ICON_ALERT = "Interface\\DialogFrame\\UI-Dialog-Icon-AlertNew"
+local ICON_SEARCH = "Interface\\Common\\UI-Searchbox-Icon"
+local ICON_NOTE = "Interface\\Icons\\INV_Misc_Note_01"
+
+local function buildEmpty(page)
+  local e = CreateFrame("Frame", nil, page.ScrollBox:GetParent())
+  e:SetPoint("TOPLEFT", page.ScrollBox, "TOPLEFT", 0, 0)
+  e:SetPoint("BOTTOMRIGHT", page.ScrollBox, "BOTTOMRIGHT", 0, 0)
+  e:SetFrameLevel(page.ScrollBox:GetFrameLevel() + 5)
+  e.Icon = e:CreateTexture(nil, "ARTWORK")
+  e.Icon:SetSize(40, 40)
+  e.Icon:SetPoint("CENTER", e, "CENTER", 0, 60)
+  e.Title = W.Text(e, "title", "", "CENTER", "gold")
+  e.Title:SetPoint("TOP", e.Icon, "BOTTOM", 0, -10)
+  e.Body = W.Text(e, "body", "", "CENTER", "textMuted")
+  e.Body:SetPoint("TOP", e.Title, "BOTTOM", 0, -8)
+  e.Body:SetWidth(520)
+  e.Body:SetWordWrap(true)
+  e.Button = W.Button(e, "", "primary", 150, 26)
+  e.Button:SetPoint("TOP", e.Body, "BOTTOM", 0, -14)
+  e:Hide()
+  page.Empty = e
+end
+
+local function openWatchlist()
+  if ns.OpenWatchlist then ns.OpenWatchlist() elseif ns.OpenOptions then ns.OpenOptions() end
+end
+
+local function showEmpty(page, totalOnPage, filteredCount)
+  local e, key = page.Empty, page.key
+  if filteredCount > 0 then e:Hide() return end
+  e.Button:Hide()
+  if totalOnPage > 0 then   -- listings exist but the search filters them all out (SC-3)
+    e.Icon:SetTexture(ICON_SEARCH)
+    e.Title:SetText("No listings match \"" .. (page.searchRaw or "") .. "\"")
+    e.Body:SetText("Try a different search.")
+    e.Button:SetText("Clear search")
+    e.Button.action = "clear"
+    e.Button:Show()
+  elseif not inTradeChannel() then
+    e.Icon:SetTexture(ICON_ALERT)
+    e.Title:SetText("Trade channel not joined")
+    e.Body:SetText("Trade chat only works in capital cities / trade hubs.\n"
+      .. "Listings already captured stay visible until they expire.")
+  elseif key == "MIGHT_BUY" then
+    e.Icon:SetTexture(ICON_NOTE)
+    e.Title:SetText("No matches yet")
+    e.Body:SetText("Watchlist, unlearned recipes and mats show up here.")
+    e.Button:SetText("Open Watchlist...")
+    e.Button.action = "watchlist"
+    e.Button:Show()
+  else
+    e.Icon:SetTexture(ICON_BUBBLE)
+    e.Title:SetText("Nothing to help with right now")
+    local lines = {
+      string.format("Matching WTB / LF requests appear here for %d min.", ttlMinutes()),
+      string.format("%d chatter lines dropped so far this session.", (ns.Capture and ns.Capture.stats and ns.Capture.stats.dropped) or 0),
+    }
+    if unscannedProfessions() then
+      lines[#lines + 1] = W.Colorize("warning", "Tip: Open each profession window once") .. " so TradeChatUI can learn your recipes."
+    end
+    e.Body:SetText(table.concat(lines, "\n"))
+  end
+  e:Show()
+end
+
+----------------------------------------------------------------------
+-- Snoozed senders popover (SC-4)
+----------------------------------------------------------------------
+local function snoozedDisplayName(senderKey)
+  for _, l in ipairs(ns.Store.Iterate(function(x) return x.senderKey == senderKey end)) do
+    return ns.Names.Display(l.sender)
+  end
+  return titleCase(senderKey)
+end
+
+local function buildPopover(page)
+  local p = W.Card(page, "Snoozed senders")
+  p:SetSize(340, 64 + POPOVER_ROWS * 26)
+  p:SetFrameStrata("DIALOG")
+  p:SetFrameLevel(page:GetFrameLevel() + 60)
+  p:SetPoint("TOPLEFT", page.SnoozedButton, "BOTTOMLEFT", 0, -4)
+  p:EnableMouse(true)
+  p:Hide()
+  p.Rows = {}
+  for i = 1, POPOVER_ROWS do
+    local r = CreateFrame("Frame", nil, p)
+    r:SetHeight(24)
+    r:SetPoint("TOPLEFT", p, "TOPLEFT", 12, -34 - (i - 1) * 26)
+    r:SetPoint("TOPRIGHT", p, "TOPRIGHT", -12, -34 - (i - 1) * 26)
+    r.Name = W.Text(r, "body", "", "LEFT")
+    r.Name:SetPoint("LEFT", r, "LEFT", 0, 0)
+    r.Name:SetWidth(150)
+    r.Name:SetWordWrap(false)
+    r.Time = W.Text(r, "caption", "", "LEFT", "textMuted")
+    r.Time:SetPoint("LEFT", r.Name, "RIGHT", 6, 0)
+    r.Btn = W.Button(r, "Unsnooze", "normal", 78, 22)
+    r.Btn:SetPoint("RIGHT", r, "RIGHT", 0, 0)
+    r.Btn:SetScript("OnClick", function() if r.senderKey then ns.Store.Unsnooze(r.senderKey) end end)
+    r:Hide()
+    p.Rows[i] = r
+  end
+  p.Empty = W.Text(p, "body", "No senders are snoozed.", "CENTER", "textMuted")
+  p.Empty:SetPoint("TOP", p, "TOP", 0, -48)
+  p.More = W.Text(p, "caption", "", "LEFT", "textMuted")
+  p.More:SetPoint("BOTTOMLEFT", p, "BOTTOMLEFT", 14, 10)
+  page.Popover = p
+end
+
+local function refreshPopover(page)
+  local p = page.Popover
+  if not (p and p:IsShown()) then return end
+  local list = ns.Store.ListSnoozed()
+  for i = 1, POPOVER_ROWS do
+    local r, s = p.Rows[i], list[i]
+    if s then
+      r.senderKey = s.senderKey
+      r.Name:SetText(snoozedDisplayName(s.senderKey))
+      r.Time:SetText(FeedRow.FormatClock(s.remaining) .. " left")
+      r:Show()
+    else
+      r.senderKey = nil
+      r:Hide()
+    end
+  end
+  p.Empty:SetShown(#list == 0)
+  p.More:SetText(#list > POPOVER_ROWS and string.format("+%d more", #list - POPOVER_ROWS) or "")
+end
+
+----------------------------------------------------------------------
+-- Sync: reconcile the ScrollBox with the store (stable ordering)
+----------------------------------------------------------------------
+local function sameOrder(a, b)
+  if #a ~= #b then return false end
+  for i = 1, #a do if a[i] ~= b[i] then return false end end
+  return true
+end
+
+local function atTop(page)
+  local sb = page.ScrollBox
+  if not sb:HasScrollableExtent() then return true end
+  return (sb:GetScrollPercentage() or 0) <= 0.001
+end
+
+local function forEachRow(page, fn)
+  page.ScrollBox:ForEachFrame(fn)
+end
+
+-- mode: "reset" (rebuild order newest-first, scroll top) | "flush" (insert queued rows at top, scroll top) | nil
+function FeedPage.Sync(page, mode)
+  if not page.ScrollBox then return end
+  local key = page.key
+  local all = ns.Store.Iterate(function(l) return visibleOnPage(l, key) end)
+  local needle = page.search or ""
+  local wanted, wantSet = {}, {}
+  for _, l in ipairs(all) do
+    if FeedPage.Matches(l, key, needle) then
+      wanted[#wanted + 1] = l
+      wantSet[l] = true
+    end
+  end
+
+  local order
+  local pending = 0
+  if mode == "reset" or not page.order then
+    order = wanted
+  else
+    local keep, orderSet = {}, {}
+    for _, l in ipairs(page.order) do
+      orderSet[l] = true
+      if wantSet[l] then keep[#keep + 1] = l end
+    end
+    local fresh = {}
+    for _, l in ipairs(wanted) do if not orderSet[l] then fresh[#fresh + 1] = l end end
+    local hovering = page.ScrollBox:IsMouseOver()
+    if mode == "flush" or (#fresh > 0 and atTop(page) and not hovering) then
+      order = {}
+      for _, l in ipairs(fresh) do order[#order + 1] = l end
+      for _, l in ipairs(keep) do order[#order + 1] = l end
+    else
+      order = keep
+      pending = #fresh
+    end
+  end
+
+  if not page.order or not sameOrder(order, page.order) then
+    page.order = order
+    local dp = CreateDataProvider()
+    for i = 1, #order do dp:Insert(order[i]) end
+    page.ScrollBox:SetDataProvider(dp, (mode == "reset" or mode == "flush") and nil or ScrollBoxConstants.RetainScrollPosition)
+    if mode == "flush" or mode == "reset" then page.ScrollBox:ScrollToBegin(true) end
+  else
+    forEachRow(page, FeedRow.Update)
+  end
+
+  -- header texts / pills
+  local unseen, total = 0, #all
+  for _, l in ipairs(all) do if not isSeen(l, key) then unseen = unseen + 1 end end
+  page.Card.RightText:SetText(string.format("%d new  -  rows expire after %s", unseen, FeedRow.FormatClock(ns.G().ttl or 300)))
+  page.Showing:SetText(string.format("Showing %d of %d", #wanted, total))
+  page.hasPending = pending > 0
+  page.NewPill:SetShown(pending > 0)
+  if pending > 0 then
+    page.NewPill:SetText(string.format("|TInterface\\Buttons\\Arrow-Up-Up:14:14|t %d new", pending))
+  end
+  page.ClearBtn:SetShown(needle ~= "")
+
+  local snoozed = #ns.Store.ListSnoozed()
+  page.SnoozedButton:SetText(string.format("Snoozed senders (%d)", snoozed))
+  local hidden = #ns.Store.Iterate(function(l) return l.hidden == "snooze" and onPage(l, key) end)
+  page.HintStrip:SetShown(hidden > 0)
+  if hidden > 0 then
+    page.HintStrip.Text:SetText(string.format("%d listing%s hidden - sender snoozed", hidden, hidden == 1 and "" or "s"))
+  end
+  refreshPopover(page)
+  showEmpty(page, total, #wanted)
+
+  -- schedule "seen" marking for what is on screen
+  if unseen > 0 and page:IsVisible() and not page.seenTimer then
+    page.seenTimer = true
+    C_Timer.After(SEEN_DELAY, function()
+      page.seenTimer = false
+      if not page:IsVisible() then return end
+      local changed = false
+      for _, l in ipairs(page.order or {}) do
+        if not isSeen(l, key) and onPage(l, key) then l[PAGES[key].seen] = true; changed = true end
+      end
+      if changed and ns.Bus then ns.Bus:Fire("TCUI_LISTINGS_CHANGED", "seen") end
+    end)
+  end
+end
+
+local function tickPage(page)
+  if not page:IsVisible() then return end
+  forEachRow(page, FeedRow.Tick)
+  -- queued rows may now be insertable (pointer left the list / scrolled to top)
+  if page.order and page.hasPending then FeedPage.Sync(page) end
+  refreshPopover(page)
+end
+
+----------------------------------------------------------------------
+-- Page construction
+----------------------------------------------------------------------
+local function buildPage(container, key)
+  local def = PAGES[key]
+  local page = CreateFrame("Frame", nil, container)
+  page.key = key
+  page.search, page.searchRaw = "", ""
+  built[key] = page
+
+  -- Toolbar
+  local tb = CreateFrame("Frame", nil, page)
+  tb:SetHeight(28)
+  tb:SetPoint("TOPLEFT", page, "TOPLEFT", 0, 0)
+  tb:SetPoint("TOPRIGHT", page, "TOPRIGHT", 0, 0)
+  page.Toolbar = tb
+
+  page.Search = W.EditBox(tb, 420, 28, "Search items, senders, reasons...")
+  page.Search:SetPoint("LEFT", tb, "LEFT", 0, 0)
+  page.Search:SetMaxLetters(80)
+  page.Search:SetScript("OnEscapePressed", function(self) self:SetText(""); self:ClearFocus() end)
+  page.Search:HookScript("OnTextChanged", function(self)
+    local raw = self:GetText() or ""
+    page.searchToken = (page.searchToken or 0) + 1
+    local token = page.searchToken
+    C_Timer.After(SEARCH_DEBOUNCE, function()
+      if token ~= page.searchToken then return end
+      page.searchRaw = raw
+      page.search = ns.Util.Trim(raw):lower()
+      FeedPage.Sync(page, "reset")
+    end)
+  end)
+
+  page.ClearBtn = W.Button(tb, "Clear filters", "normal", 92, 28)
+  page.ClearBtn:SetPoint("LEFT", page.Search, "RIGHT", 8, 0)
+  page.ClearBtn:Hide()
+  page.ClearBtn:SetScript("OnClick", function() page.Search:SetText(""); page.Search:ClearFocus() end)
+
+  page.SnoozedButton = W.Button(tb, "Snoozed senders (0)", "normal", 170, 28)
+  page.SnoozedButton:SetPoint("LEFT", page.ClearBtn, "RIGHT", 8, 0)
+  page.SnoozedButton:SetScript("OnClick", function()
+    local p = page.Popover
+    if p:IsShown() then p:Hide() else p:Show(); refreshPopover(page) end
+  end)
+  W.AttachTooltip(page.SnoozedButton, "Snoozed senders", "Senders you snoozed. Unsnooze one to see their listings again.")
+
+  page.Showing = W.Text(tb, "caption", "", "RIGHT", "textMuted")
+  page.Showing:SetPoint("RIGHT", tb, "RIGHT", -6, 0)
+
+  -- List card
+  local card = W.Card(page, def.heading)
+  card:SetPoint("TOPLEFT", tb, "BOTTOMLEFT", 0, -8)
+  card:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", 0, 0)
+  card.RightText = W.Text(card, "caption", "", "RIGHT", "textMuted")
+  card.RightText:SetPoint("TOPRIGHT", card, "TOPRIGHT", -14, -11)
+  page.Card = card
+
+  page.ScrollBox = CreateFrame("Frame", nil, card, "WowScrollBoxList")
+  page.ScrollBar = CreateFrame("EventFrame", nil, card, "MinimalScrollBar")
+  page.ScrollBar:SetPoint("TOPRIGHT", card, "TOPRIGHT", -6, -34)
+  page.ScrollBar:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -6, 34)
+  page.ScrollBox:SetPoint("TOPLEFT", card, "TOPLEFT", 8, -32)
+  page.ScrollBox:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -22, 32)
+
+  local view = CreateScrollBoxListLinearView(0, 0, 0, 0, FeedRow.SPACING)
+  view:SetElementExtent(FeedRow.HEIGHT)
+  view:SetElementInitializer("Button", function(row, listing)
+    FeedRow.Init(row, listing, key)
+  end)
+  ScrollUtil.InitScrollBoxListWithScrollBar(page.ScrollBox, page.ScrollBar, view)
+
+  -- Snoozed hint strip (only when hidden > 0)
+  local hint = CreateFrame("Frame", nil, card)
+  hint:SetHeight(24)
+  hint:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 10, 6)
+  hint:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -10, 6)
+  hint.Text = W.Text(hint, "caption", "", "CENTER", "textMuted")
+  hint.Text:SetAllPoints()
+  hint:Hide()
+  page.HintStrip = hint
+
+  -- "N new" pill
+  page.NewPill = W.Button(card, "", "primary", 120, 22)
+  page.NewPill:SetPoint("TOP", card, "TOP", 0, -34)
+  page.NewPill:SetFrameLevel(card:GetFrameLevel() + 20)
+  page.NewPill:Hide()
+  page.NewPill:SetScript("OnClick", function() FeedPage.Sync(page, "flush") end)
+
+  buildEmpty(page)
+  page.Empty.Button:SetScript("OnClick", function(self)
+    if self.action == "clear" then page.Search:SetText(""); page.Search:ClearFocus()
+    elseif self.action == "watchlist" then openWatchlist() end
+  end)
+  buildPopover(page)
+
+  -- Lifecycle: 1 s ticker only while the page is visible
+  page:SetScript("OnShow", function(self)
+    FeedPage.Sync(self, "reset")
+    if not self.ticker and C_Timer and C_Timer.NewTicker then
+      self.ticker = C_Timer.NewTicker(1, function() tickPage(self) end)
+    end
+  end)
+  page:SetScript("OnHide", function(self)
+    if self.ticker then self.ticker:Cancel(); self.ticker = nil end
+    self.Popover:Hide()
+    self.seenTimer = false
+  end)
+  return page
+end
+
+----------------------------------------------------------------------
+-- Events (coalesced to the next frame: Capture scores AFTER the store fires "add")
+----------------------------------------------------------------------
+local dirty = false
+local function flush()
+  dirty = false
+  updateTabCounts()
+  for _, page in pairs(built) do
+    if page:IsVisible() then
+      FeedPage.Sync(page)
+    end
+  end
+end
+
+local function schedule()
+  if dirty then return end
+  dirty = true
+  if C_Timer and C_Timer.After then C_Timer.After(0, flush) else flush() end
+end
+
+for _, ev in ipairs({ "TCUI_LISTINGS_CHANGED", "TCUI_CHANNEL_STATE", "TCUI_SETTINGS_CHANGED", "TCUI_PROFILE_CHANGED" }) do
+  ns.Bus:Register(ev, FeedPage, schedule)
+end
+
+----------------------------------------------------------------------
+-- Register both feed tabs with the main window
+----------------------------------------------------------------------
+if MW and MW.RegisterPage then
+  for key in pairs(PAGES) do
+    MW.RegisterPage(key, function(container) return buildPage(container, key) end)
+  end
+end

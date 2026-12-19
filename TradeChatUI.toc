@@ -19,4 +19,8 @@ Engine\Channel.lua
 Engine\Capture.lua
 Profile\Relevance.lua
 Profile\Scanner.lua
+UI\Widgets.lua
+UI\MainWindow.lua
+UI\FeedRow.lua
+UI\FeedPage.lua
 Core\SelfTest.lua

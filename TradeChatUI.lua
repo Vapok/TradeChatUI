@@ -154,5 +154,51 @@ function ns.Dispatch(msg)
   end
 end
 
+-- Default command: toggle the main window (UI/MainWindow.lua)
+ns.commands.toggle = function()
+  if ns.MainWindow then ns.MainWindow.Toggle() end
+end
+
+----------------------------------------------------------------------
+-- Options opener (stub until UI/Options.lua, chunk C22, sets ns.OptionsCategoryID)
+-- Deferred safely during combat lockdown.
+----------------------------------------------------------------------
+local optionsPending = false
+
+function ns.OpenOptions()
+  if InCombatLockdown and InCombatLockdown() then
+    if not optionsPending then
+      optionsPending = true
+      ns.Print("Options will open when combat ends.")
+    end
+    return false
+  end
+  local id = ns.OptionsCategoryID
+  if not id or not (Settings and Settings.OpenToCategory) then
+    ns.Print("Options are not available yet.")
+    return false
+  end
+  Settings.OpenToCategory(id)
+  return true
+end
+
+ns.RegisterWoWEvent("PLAYER_REGEN_ENABLED", function()
+  if optionsPending then
+    optionsPending = false
+    ns.OpenOptions()
+  end
+end)
+
+ns.commands.options = function() ns.OpenOptions() end
+
+-- Key binding labels (Bindings.xml is auto-loaded by the client; it must NOT be listed in the .toc)
+BINDING_HEADER_TRADECHATUI = "TradeChatUI"
+BINDING_NAME_TCUI_TOGGLE = "Toggle TradeChatUI"
+BINDING_NAME_TCUI_POST_AD = "Post Ad"
+
+-- Route for the TCUI_POST_AD binding: harmless no-op until the advertiser lands (C20 replaces it).
+-- The binding body runs on the key press, which is the hardware event the advertiser will need.
+ns.commands.postad = ns.commands.postad or function() end
+
 SLASH_TRADECHATUI1 = "/tcui"
 SlashCmdList.TRADECHATUI = function(msg) ns.Dispatch(msg) end
