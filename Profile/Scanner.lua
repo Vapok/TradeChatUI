@@ -211,10 +211,19 @@ function Scanner.ScanRecipes()
   if guardCombat("recipes") then return false end
   local T = rawget(_G, "C_TradeSkillUI")
   if type(T) ~= "table" or someoneElsesBook() then return false end
+  if T.IsTradeSkillReady then
+    local okR, ready = safe(T.IsTradeSkillReady)
+    if okR and ready == false then return false end
+  end
+  if T.IsDataSourceChanging then
+    local okC, changing = safe(T.IsDataSourceChanging)
+    if okC and changing == true then return false end
+  end
   local okB, base = safe(T.GetBaseProfessionInfo)
   if not (okB and type(base) == "table" and usable(base.professionID)) then return false end
   local okI, ids = safe(T.GetAllRecipeIDs or T.GetFilteredRecipeIDs)
   if not (okI and type(ids) == "table") then return false end
+  if #ids == 0 then return false end   -- window not populated yet: keep the existing cache, don't stamp scannedAt
   local complete = T.GetAllRecipeIDs ~= nil
 
   local c = ns.C()

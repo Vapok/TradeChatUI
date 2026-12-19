@@ -9,7 +9,7 @@ ns.ClassServices = ClassServices
 
 local PORTAL_DESTINATIONS = {
   "stormwind", "ironforge", "darnassus", "exodar", "orgrimmar", "undercity", "thunder bluff",
-  "silvermoon", "shattrath", "theramore", "stonard", "sw", "if", "darn", "org", "uc", "tb", "smc",
+  "silvermoon", "shattrath", "theramore", "stonard", "sw", "darn", "org", "uc", "tb", "smc",
 }
 
 ClassServices.list = {
