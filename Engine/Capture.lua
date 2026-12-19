@@ -20,9 +20,15 @@ end
 
 -- Hook points wired by later tickets (nil = inert).
 local scorer        -- fn(listing): TCUI-003 relevance (falls back to ns.Relevance.ScoreInto)
-local echoHandler   -- fn(text, lineID, line): TCUI-006 send echo-confirmation
+-- fn(text, lineID, line): TCUI-006 send echo-confirmation. Defaults to Sender.OnOwnEcho (resolved lazily so any
+-- load order and headless tests work). SetEchoHandler(nil) restores the default.
+local function defaultEcho(...)
+  local s = ns.Sender
+  if s and s.OnOwnEcho then return s.OnOwnEcho(...) end
+end
+local echoHandler = defaultEcho
 function Capture.SetScorer(fn) scorer = type(fn) == "function" and fn or nil end
-function Capture.SetEchoHandler(fn) echoHandler = type(fn) == "function" and fn or nil end
+function Capture.SetEchoHandler(fn) echoHandler = type(fn) == "function" and fn or defaultEcho end
 
 ----------------------------------------------------------------------
 -- Helpers
