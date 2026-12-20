@@ -72,6 +72,33 @@ function AdvertisePage.ButtonModel(stateName, info, interval)
   return { text = "Stopped", enabled = false, look = "idle" }
 end
 
+-- Single status block model (AD-05 3.11). Pure. The title never repeats inside the sub-line.
+local function stripTitle(text, title)
+  text = text or ""
+  local prefix = title .. " " .. EMDASH .. " "
+  if text:sub(1, #prefix) == prefix then text = text:sub(#prefix + 1)
+  elseif text == title then text = "" end
+  return (text:gsub("^%l", string.upper))
+end
+
+function AdvertisePage.StatusModel(stateName, running, tone, lineText, lineKey)
+  if not running then
+    local title = "Campaign stopped"
+    return { dot = "negative", title = title, sub = stripTitle(lineText, title),
+      startStop = { text = "Start campaign", kind = "primary" }, showPost = false }
+  end
+  local stop = { text = "Stop campaign", kind = "secondary" }
+  if stateName == "READY" then
+    local title = "Ready to post"
+    return { dot = "gold", title = title, sub = stripTitle(lineText, title), startStop = stop, showPost = true }
+  elseif stateName == "BLOCKED" or stateName == "FAILED" then
+    local title = "Campaign running"
+    return { dot = tone or "warning", title = title, sub = stripTitle(lineText, title), startStop = stop, showPost = true }
+  end
+  local title = "Campaign running"
+  return { dot = "positive", title = title, sub = stripTitle(lineText, title), startStop = stop, showPost = true }
+end
+
 -- "Difficulty: Orange — as of your last scan" (nil when the cache has no usable value).
 function AdvertisePage.DifficultyLine(d)
   local name = DIFF_NAME[tonumber(d)]
@@ -173,19 +200,12 @@ end
 local function refreshCounter(p)
   local n = Util.VisibleLen((expandedBox()))
   p.Counter:SetText(n .. " / " .. MAX_VISIBLE)
-  local token = AdvertisePage.CounterToken(n)
-  W.SetColor(p.Counter, token)
-  local c = C[token]
-  p.BarFill:SetColorTexture(c[1], c[2], c[3], 1)
-  p.BarFill:SetWidth(math.max(1, p.Bar:GetWidth() * math.min(n, MAX_VISIBLE) / MAX_VISIBLE))
-  p.Bar:SetShown(n <= MAX_VISIBLE)
+  W.SetColor(p.Counter, AdvertisePage.CounterToken(n))
   if n > MAX_VISIBLE then
     p.OverNote:SetText("Ad is " .. (n - MAX_VISIBLE) .. " characters too long")
     p.OverNote:Show()
-    W.Paint(p.PreviewBox, "bg0", "negative")
   else
     p.OverNote:Hide()
-    W.Paint(p.PreviewBox, "bg0", "line")
   end
 end
 
@@ -205,19 +225,24 @@ local function statusContext()
   }
 end
 
--- One status well (F11): tone + single line from the pure Advertiser.StatusLine; guard logic is untouched.
+-- Single status block: tone + line from the pure Advertiser.StatusLine, shaped by AdvertisePage.StatusModel.
 -- A pending post failure overrides the line (no retry loop; the player decides).
 local function refreshStatus(p)
   local c = statusContext()
   local tone, text, key = Advertiser.StatusLine(c.state, c)
-  if p.StatusWell then
-    if lastFail and (c.state == "READY" or c.state == "BLOCKED" or c.state == "FAILED") then
+  if p.StatusTitle then
+    local running = Advertiser.IsRunning()
+    if running and lastFail and (c.state == "READY" or c.state == "BLOCKED" or c.state == "FAILED") then
       tone, key = "negative", "FAIL"
       text = "Post failed: " .. Advertiser.ReasonText(lastFail) .. ". Click Post Ad to try again."
     end
-    local glyph = (key == "OK") and (W.InlineGlyph("check", 14, "positive") .. " ") or ""
-    p.StatusText:SetText(glyph .. text)
-    W.SetColor(p.StatusText, tone)
+    local m = AdvertisePage.StatusModel(c.state, running, tone, text, key)
+    p.statusModel = m
+    p.StatusDot:SetToken(m.dot)
+    p.StatusTitle:SetText(m.title)
+    p.StatusSub:SetText(m.sub)
+    p.StatusSub:SetShown(m.sub ~= "")
+    p.StatusFull = m.sub
   end
   if p.Spacing then
     if c.spacingEnabled then
@@ -239,31 +264,28 @@ end
 local function refreshActionBar(p)
   local info = Advertiser.Info()
   local running = Advertiser.IsRunning()
-  p.StartStop:SetText(running and "Stop campaign" or "Start campaign")
-  p.StartStop:SetVariant(running and "danger" or "primary")
   local interval = ns.G().adDefaults and ns.G().adDefaults.interval or Advertiser.INTERVAL_DEFAULT
   local m = AdvertisePage.ButtonModel(info.state, info, interval)
-  -- status text
-  local status
-  if not running then status = "Campaign stopped"
-  elseif info.state == "READY" then status = "Running " .. EMDASH .. " READY now"
-  elseif info.state == "COOLING" or info.state == "POSTED" then
-    status = "Running " .. EMDASH .. " next ad in " .. AdvertisePage.FormatClock(info.remaining or 0)
-  elseif info.state == "BLOCKED" then status = "Running " .. EMDASH .. " blocked"
-  else status = "Campaign running" end
-  p.Status:SetText(status)
-  -- post button
+  refreshStatus(p)   -- keeps the single status block and the buttons in lockstep
+  local sm = p.statusModel or AdvertisePage.StatusModel(info.state, running, nil, "", nil)
+  p.StartStop:SetText(sm.startStop.text)
+  p.StartStop:SetVariant(sm.startStop.kind)
   local b = p.PostAd
+  b:SetShown(sm.showPost)
+  p.StartStop:ClearAllPoints()
+  if sm.showPost then
+    p.StartStop:SetPoint("RIGHT", b, "LEFT", -8, 0)
+  else
+    p.StartStop:SetPoint("RIGHT", p.ActionBar, "RIGHT", 0, 0)
+  end
   b:SetText(m.text)
   if m.enabled then b:Enable() else b:Disable() end
-  if m.look == "posted" then
-    W.Paint(b, "bg1", "positive"); W.SetColor(b.Label, "positive")
-  elseif m.look == "blocked" then
-    W.Paint(b, "bg1", "negative"); W.SetColor(b.Label, "negative")
-  end
-  p.Halo:SetShown(m.look == "ready")
-  p.PostAd.pulsing = m.look == "ready"
-  if m.progress then
+  if m.look == "posted" or m.look == "blocked" then b:SetLook(m.look) else b:SetLook(nil) end
+  local ready = sm.showPost and m.look == "ready"
+  p.Halo:SetShown(ready)
+  W.Pulse(p.Halo, ready)
+  p.PostAd.pulsing = ready
+  if m.progress and sm.showPost then
     p.Sliver:SetWidth(math.max(1, (b:GetWidth() - 2) * m.progress))
     p.Sliver:Show()
   else
@@ -889,22 +911,13 @@ local function buildSlider(p, card)
   label:SetPoint("LEFT", row, "LEFT", 0, 0)
   label:SetWidth(80)
   p.TimerLabel = label
-  local s = CreateFrame("Slider", nil, row, "BackdropTemplate")
-  s:SetOrientation("HORIZONTAL")
-  s:SetSize(196, 14)
-  s:SetPoint("LEFT", label, "RIGHT", 4, 0)
-  s:SetMinMaxValues(Advertiser.INTERVAL_MIN, Advertiser.INTERVAL_MAX)
-  s:SetValueStep(15)
-  if s.SetObeyStepOnDrag then s:SetObeyStepOnDrag(true) end
-  W.Paint(s, "bg0", "line")
-  s:SetThumbTexture("Interface\\Buttons\\WHITE8X8")
-  local thumb = s:GetThumbTexture()
-  if thumb then thumb:SetSize(10, 18); thumb:SetVertexColor(C.gold[1], C.gold[2], C.gold[3], 1) end
+  local s = W.Slider(row, Advertiser.INTERVAL_MIN, Advertiser.INTERVAL_MAX, 15, 196)
+  s:SetPoint("LEFT", label, "RIGHT", 6, 0)
   p.Slider = s
-  p.SliderValue = W.Text(row, "body", "3:00", "LEFT", "gold")
-  p.SliderValue:SetPoint("LEFT", s, "RIGHT", 4, 0)
-  p.SliderValue:SetWidth(32)
-  s:SetScript("OnValueChanged", function(self, v)
+  p.SliderValue = W.Text(row, "pageTitle", "3:00", "LEFT", "gold")   -- GameFontNormalLarge gold readout
+  p.SliderValue:SetPoint("LEFT", s, "RIGHT", 10, 0)
+  p.SliderValue:SetWidth(46)
+  s:HookScript("OnValueChanged", function(self, v)
     local val = Advertiser.ClampInterval(v)
     p.SliderValue:SetText(AdvertisePage.FormatClock(val))
     if p.sliderSync then return end
@@ -913,15 +926,14 @@ local function buildSlider(p, card)
   W.AttachTooltip(s, "Repeat interval", "1:00 to 10:00. The first post after Start is ready immediately; later posts wait this long.")
 end
 
+-- Buttons row (Start/Stop + Post Ad) and the single status block (dot, title, sub-line).
 local function buildActionRow(p, card)
   local bar = CreateFrame("Frame", nil, card)
   bar:SetHeight(30)
-  bar:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 12, 10)
-  bar:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -12, 10)
   p.ActionBar = bar
 
   p.StartStop = W.Button(bar, "Start campaign", "primary", 118, 30)
-  p.StartStop:SetPoint("LEFT", bar, "LEFT", 0, 0)
+  p.StartStop:SetPoint("RIGHT", bar, "RIGHT", 0, 0)
   p.StartStop:SetScript("OnClick", function()
     if Advertiser.IsRunning() then
       lastFail = nil
@@ -931,14 +943,13 @@ local function buildActionRow(p, card)
       Advertiser.Start()           -- FIRST_POST_IMMEDIATE: goes straight to READY (or BLOCKED)
     end
     refreshActionBar(p)
-    refreshStatus(p)
   end)
   W.AttachTooltip(p.StartStop, "Campaign", "Start: your first ad is ready to post immediately. Later ads wait the repeat interval. "
     .. "Session only: reloading the UI stops the campaign. Nothing is ever sent without your click.")
 
-  -- Post Ad button + pulsing halo
+  -- Post Ad button + pulsing halo (AnimationGroup via W.Pulse; no per-frame script)
   p.Halo = bar:CreateTexture(nil, "BACKGROUND")
-  p.PostAd = W.Button(bar, "Stopped", "ready", 190, 30)
+  p.PostAd = W.Button(bar, "Post Ad", "primary", 190, 30)
   p.PostAd:SetPoint("RIGHT", bar, "RIGHT", 0, 0)
   p.Halo:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 0.4)
   p.Halo:SetPoint("TOPLEFT", p.PostAd, "TOPLEFT", -4, 4)
@@ -950,53 +961,67 @@ local function buildActionRow(p, card)
   p.Sliver:SetPoint("BOTTOMLEFT", p.PostAd, "BOTTOMLEFT", 1, 1)
   p.Sliver:Hide()
   p.PostAd:SetFrameLevel(bar:GetFrameLevel() + 2)
-
-  p.Status = W.Text(bar, "body", "Campaign stopped", "LEFT")
-  p.Status:SetPoint("LEFT", p.StartStop, "RIGHT", 8, 0)
-  p.Status:SetPoint("RIGHT", p.PostAd, "LEFT", -8, 0)
-  p.Status:SetWordWrap(false)
-
   p.PostAd:SetScript("OnClick", function()
     -- THE only send path from this tab. Synchronous inside the hardware click (BR-8).
     Advertiser.PostNow()
     refreshActionBar(p)
   end)
   W.AttachTooltip(p.PostAd, "Post Ad", function() return keybindText() .. "\nThe game requires a real click for every post." end)
-  bar:SetScript("OnUpdate", function()
-    if not p.PostAd.pulsing then return end
-    local t = (rawget(_G, "GetTime") and GetTime() or 0)
-    p.Halo:SetAlpha(0.4 + 0.25 * math.sin(t * 2 * math.pi * 0.8))
-  end)
+
+  -- The one place campaign status is written (AD-05 3.11): dot + title + sub-line.
+  local blk = CreateFrame("Frame", nil, card)
+  blk:SetHeight(34)
+  blk:EnableMouse(true)
+  p.StatusBlock = blk
+  p.StatusDot = W.Dot(blk, 10)
+  p.StatusDot:SetPoint("TOPLEFT", blk, "TOPLEFT", 0, -5)
+  p.StatusTitle = W.Text(blk, "pageTitle", "Campaign stopped", "LEFT", "text")
+  p.StatusTitle:SetPoint("TOPLEFT", blk, "TOPLEFT", 16, 0)
+  p.StatusTitle:SetPoint("RIGHT", blk, "RIGHT", 0, 0)
+  p.StatusTitle:SetWordWrap(false)
+  p.StatusSub = W.Text(blk, "meta", "", "LEFT", "textMuted")
+  p.StatusSub:SetPoint("TOPLEFT", p.StatusTitle, "BOTTOMLEFT", 0, -2)
+  p.StatusSub:SetPoint("RIGHT", blk, "RIGHT", 0, 0)
+  p.StatusSub:SetWordWrap(false)
+  W.AttachTooltip(blk, "Campaign status", function() return p.StatusFull ~= "" and p.StatusFull or nil end)
 end
 
 local function buildComposer(p)
-  local card = W.Card(p, "Message Composer")
+  -- Level 0 (no card): heading + muted meta + 1.5 px gold underline; the edit and preview wells are level-1 siblings.
+  local card = CreateFrame("Frame", nil, p)
   card:SetPoint("TOPRIGHT", p.Strip, "BOTTOMRIGHT", 0, -8)
   card:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", 0, 0)
   card:SetWidth(482)
-  card.Right = W.Text(card, "caption", "", "RIGHT", "textMuted")
-  card.Right:SetPoint("TOPRIGHT", card, "TOPRIGHT", -12, -11)
+  card.Heading = W.Text(card, "pageTitle", "Message Composer", "LEFT")
+  card.Heading:SetPoint("TOPLEFT", card, "TOPLEFT", 0, 0)
+  card.Right = W.Text(card, "meta", "", "RIGHT", "textMuted")
+  card.Right:SetPoint("BOTTOMRIGHT", card, "TOPRIGHT", 0, -20)
+  card.Rule = card:CreateTexture(nil, "ARTWORK")
+  card.Rule:SetColorTexture(C.trim[1], C.trim[2], C.trim[3], 0.9)
+  card.Rule:SetHeight(1.5)
+  card.Rule:SetPoint("TOPLEFT", card, "TOPLEFT", 0, -24)
+  card.Rule:SetPoint("TOPRIGHT", card, "TOPRIGHT", 0, -24)
   p.Composer = card
   p.RightText = card.Right
 
-  -- message edit box (multi-line; any tip or price is typed here: no separate suffix box, SC-6)
-  local holder = W.NewFrame(card)
-  W.Paint(holder, "bg0", "line")
+  -- message edit well (multi-line; any tip or price is typed here: no separate suffix box, SC-6)
+  local holder = W.Inset(card)
   holder:SetHeight(62)
-  holder:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -34)
-  holder:SetPoint("RIGHT", card, "RIGHT", -12, 0)
+  holder:SetPoint("TOPLEFT", card, "TOPLEFT", 0, -34)
+  holder:SetPoint("RIGHT", card, "RIGHT", 0, 0)
   p.Holder = holder
+  local ring = W.FocusRing(holder, 2)
   local box = CreateFrame("EditBox", nil, holder)
   box:SetMultiLine(true)
   box:SetAutoFocus(false)
   box:SetPoint("TOPLEFT", holder, "TOPLEFT", 8, -6)
-  box:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", -8, 6)
+  box:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", -8, 16)
   local fo = _G[W.FONT.body]
   if fo then box:SetFontObject(fo) end
   if box.SetMaxBytes then box:SetMaxBytes(1280) end
   box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-  box:SetScript("OnEditFocusGained", function() W.Paint(holder, "bg0", "trim") end)
-  box:SetScript("OnEditFocusLost", function() W.Paint(holder, "bg0", "line") end)
+  box:HookScript("OnEditFocusGained", function() ring.Show(true) end)
+  box:HookScript("OnEditFocusLost", function() ring.Show(false) end)
   box:SetScript("OnTextChanged", function()
     if suppressText then return end
     -- Autosave: the campaign posts the saved template text, so the preview == what will be sent.
@@ -1012,10 +1037,26 @@ local function buildComposer(p)
   editBox = box
   p.Box = box
 
-  -- %sl% hint (AD-02 §10.3): ASCII "->" only; the live example is omitted when the skill is unknown.
-  p.SkillHint = W.Text(card, "caption", "", "LEFT", "textMuted")
+  -- counter "N / 255" inside the well, bottom-right (thresholds unchanged); over-limit note bottom-left
+  p.Counter = W.Text(holder, "caption", "0 / " .. MAX_VISIBLE, "RIGHT", "positive")
+  p.Counter:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", -8, 4)
+  p.Counter:SetHeight(12)
+  p.OverNote = W.Text(holder, "caption", "", "LEFT", "negative")
+  p.OverNote:SetPoint("BOTTOMLEFT", holder, "BOTTOMLEFT", 8, 4)
+  p.OverNote:SetPoint("RIGHT", p.Counter, "LEFT", -8, 0)
+  p.OverNote:SetHeight(12)
+  p.OverNote:SetWordWrap(false)
+  p.OverNote:Hide()
+  local hit = CreateFrame("Frame", nil, holder)
+  hit:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", -4, 2)
+  hit:SetSize(80, 14)
+  hit:EnableMouse(true)
+  W.AttachTooltip(hit, "Visible characters", "A link counts as its shown name.")
+
+  -- %sl% hint (AD-02 10.3): ASCII "->" only; the live example is omitted when the skill is unknown.
+  p.SkillHint = W.Text(card, "meta", "", "LEFT", "textMuted")
   p.SkillHint:SetPoint("TOPLEFT", holder, "BOTTOMLEFT", 2, -3)
-  p.SkillHint:SetPoint("RIGHT", card, "RIGHT", -12, 0)
+  p.SkillHint:SetPoint("RIGHT", card, "RIGHT", 0, 0)
   p.SkillHint:SetWordWrap(false)
   p.SkillHint:SetHeight(14)
   p.SkillHint:SetText(AdvertisePage.SkillHintText(Advertiser.LiveSkills().lockpicking))
@@ -1025,12 +1066,11 @@ local function buildComposer(p)
     return t
   end)
 
-  -- live preview
-  local pv = W.NewFrame(card)
-  W.Paint(pv, "bg0", "line")
-  pv:SetHeight(58)
-  pv:SetPoint("TOPLEFT", p.SkillHint, "BOTTOMLEFT", -2, -8)
-  pv:SetPoint("RIGHT", card, "RIGHT", -12, 0)
+  -- live preview: CHAT PREVIEW micro-label + a sibling well
+  p.PreviewLabel = W.Text(card, "micro", "CHAT PREVIEW", "LEFT", "textMuted")
+  p.PreviewLabel:SetHeight(12)
+  local pv = W.Inset(card)
+  pv:SetHeight(64)
   p.PreviewBox = pv
   local m = CreateFrame("ScrollingMessageFrame", nil, pv)
   m:SetPoint("TOPLEFT", pv, "TOPLEFT", 8, -6)
@@ -1049,53 +1089,20 @@ local function buildComposer(p)
   m:SetScript("OnHyperlinkLeave", function() if GameTooltip then GameTooltip:Hide() end end)
   p.Preview = m
 
-  -- counter: bar + "N / 255"
-  local crow = CreateFrame("Frame", nil, card)
-  crow:SetHeight(14)
-  crow:SetPoint("TOPLEFT", pv, "BOTTOMLEFT", 0, -4)
-  crow:SetPoint("RIGHT", card, "RIGHT", -12, 0)
-  p.CounterRow = crow
-  p.Bar = CreateFrame("Frame", nil, crow)
-  p.Bar:SetHeight(8)
-  p.Bar:SetPoint("LEFT", crow, "LEFT", 0, 0)
-  p.Bar:SetPoint("RIGHT", crow, "RIGHT", -88, 0)
-  local barBg = p.Bar:CreateTexture(nil, "BACKGROUND")
-  barBg:SetAllPoints()
-  barBg:SetColorTexture(C.bg0[1], C.bg0[2], C.bg0[3], 1)
-  p.BarFill = p.Bar:CreateTexture(nil, "ARTWORK")
-  p.BarFill:SetPoint("TOPLEFT")
-  p.BarFill:SetPoint("BOTTOMLEFT")
-  p.BarFill:SetWidth(1)
-  p.Counter = W.Text(crow, "body", "0 / " .. MAX_VISIBLE, "RIGHT", "positive")
-  p.Counter:SetPoint("LEFT", p.Bar, "RIGHT", 8, 0)
-  p.Counter:SetPoint("RIGHT", crow, "RIGHT", 0, 0)
-  p.OverNote = W.Text(crow, "caption", "", "LEFT", "negative")
-  p.OverNote:SetPoint("LEFT", crow, "LEFT", 0, 0)
-  p.OverNote:SetPoint("RIGHT", p.Bar, "RIGHT", 0, 0)
-  p.OverNote:SetWordWrap(false)
-  p.OverNote:Hide()
-  p.Counter:SetHeight(14)
-  local hit = CreateFrame("Frame", nil, card)
-  hit:SetAllPoints(p.Counter)
-  hit:EnableMouse(true)
-  W.AttachTooltip(hit, "Visible characters", "A link counts as its shown name.")
-  p.Bar:SetScript("OnSizeChanged", function() refreshCounter(p) end)
-
   buildSlider(p, card)
 
-  -- spacing guardrail
+  -- spacing guardrail: [x] Wait for [N] lines  (met / n of N seen)  since my last post (not the first)
   p.Spacing = W.Checkbox(card, "Wait for", function(on)
     ns.DB.Set("adDefaults.spacingEnabled", on)
     if Advertiser.IsRunning() then Advertiser.Check() end
     refreshStatus(p); refreshActionBar(p)
   end)
-  p.Spacing:SetPoint("LEFT", p.SliderValue, "RIGHT", 8, 0)   -- relayout() moves it to its own row at default size
-  p.SpacingN = W.EditBox(card, 36, 22)
+  p.SpacingN = W.EditBox(card, 52, 28)
   p.SpacingN:SetPoint("LEFT", p.Spacing.Label, "RIGHT", 6, 0)
   p.SpacingN:SetNumeric(true)
   p.SpacingN:SetMaxLetters(2)
   p.SpacingN:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-  p.SpacingN:SetScript("OnEditFocusLost", function(self)
+  p.SpacingN:HookScript("OnEditFocusLost", function(self)
     local v = tonumber(self:GetText()) or 3
     ns.DB.Set("adDefaults.spacingLines", v)
     self:SetText(tostring((ns.G().adDefaults or {}).spacingLines or 3))
@@ -1104,26 +1111,17 @@ local function buildComposer(p)
   end)
   local tl = W.Text(card, "body", "lines", "LEFT")
   tl:SetPoint("LEFT", p.SpacingN, "RIGHT", 4, 0)
+  p.SpacingLines = tl
   p.SpacingStatus = W.Text(card, "caption", "", "LEFT", "warning")
   p.SpacingStatus:SetPoint("LEFT", tl, "RIGHT", 10, 0)
   p.SpacingCaption = W.Text(card, "caption", "since my last post (not the first)", "LEFT", "textMuted")
   p.SpacingCaption:SetHeight(14)
   p.SpacingCaption:SetWordWrap(false)
+  p.SpacingCaption:SetPoint("LEFT", p.SpacingStatus, "RIGHT", 8, 0)
+  p.SpacingCaption:SetPoint("RIGHT", card, "RIGHT", 0, 0)
   W.AttachTooltip(p.Spacing, "Spacing guardrail", "Hold the ad until other players have posted this many Trade lines since your last post (1 to 10).")
 
   buildActionRow(p, card)
-
-  -- single status well (F11), pinned just above the action row
-  local well = W.NewFrame(card)
-  W.Paint(well, "bg0", "line")
-  well:SetHeight(28)
-  well:SetPoint("BOTTOMLEFT", p.ActionBar, "TOPLEFT", 0, 8)
-  well:SetPoint("BOTTOMRIGHT", p.ActionBar, "TOPRIGHT", 0, 8)
-  p.StatusWell = well
-  p.StatusText = W.Text(well, "body", "", "LEFT")
-  p.StatusText:SetPoint("LEFT", well, "LEFT", 10, 0)
-  p.StatusText:SetPoint("RIGHT", well, "RIGHT", -10, 0)
-  p.StatusText:SetWordWrap(false)
 end
 
 ----------------------------------------------------------------------
@@ -1151,43 +1149,58 @@ local function relayout(p)
   p.Prompt:ClearAllPoints()
   p.Prompt:SetPoint("CENTER", p, "CENTER", 0, 0)
 
-  -- Composer stack (AD-03 6.5), default / compact.
-  -- Top: 30 + 62 + 17 + 66 + 18 + 38 + 36 = 267  /  30 + 44 + 6 + 38 + 4 + 14 + 8 + 28 = 172.
-  -- Bottom (10 inset + action row 30 + 8 + status well 28 / 22): 76 / 70.  267 + 76 = 343 <= 460; 172 + 70 = 242 <= 268.
+  -- Composer stack (AD-05 3.11). Heights, default / compact (760x400, 268 px available):
+  --   top  34 + 62 + 17 + 15 + 64 + 8 + 28 + 4 + 28 = 260 (default, 420+ available)  /  30 + 40 + 4 + 36 + 4 + 26 + 2 + 26 = 168
+  --   bottom (status block above the buttons when narrow): 10 + 30 + 6 + 34 = 80 stacked, 44 beside.
   local cc = p.Composer
-  p.Holder:SetHeight(compactH and 44 or 62)
+  local y0 = compactH and -30 or -34
+  p.Holder:ClearAllPoints()
+  p.Holder:SetPoint("TOPLEFT", cc, "TOPLEFT", 0, y0)
+  p.Holder:SetPoint("RIGHT", cc, "RIGHT", 0, 0)
+  p.Holder:SetHeight(compactH and 40 or 62)
   p.SkillHint:SetShown(not compactH)
+  p.PreviewLabel:ClearAllPoints()
   p.PreviewBox:ClearAllPoints()
   if compactH then
-    p.PreviewBox:SetPoint("TOPLEFT", p.Holder, "BOTTOMLEFT", 0, -6)
+    p.PreviewLabel:Hide()
+    p.PreviewBox:SetPoint("TOPLEFT", p.Holder, "BOTTOMLEFT", 0, -4)
   else
-    p.PreviewBox:SetPoint("TOPLEFT", p.SkillHint, "BOTTOMLEFT", -2, -8)
+    p.PreviewLabel:Show()
+    p.PreviewLabel:SetPoint("TOPLEFT", p.SkillHint, "BOTTOMLEFT", -2, -4)
+    p.PreviewBox:SetPoint("TOPLEFT", p.PreviewLabel, "BOTTOMLEFT", 0, -3)
   end
-  p.PreviewBox:SetPoint("RIGHT", cc, "RIGHT", -12, 0)
-  p.PreviewBox:SetHeight(compactH and 38 or 58)
+  p.PreviewBox:SetPoint("RIGHT", cc, "RIGHT", 0, 0)
+  p.PreviewBox:SetHeight(compactH and 36 or 64)
   p.TimerRow:ClearAllPoints()
-  p.TimerRow:SetPoint("TOPLEFT", p.CounterRow, "BOTTOMLEFT", 0, compactH and -8 or -10)
-  p.TimerRow:SetPoint("RIGHT", cc, "RIGHT", -12, 0)
+  p.TimerRow:SetPoint("TOPLEFT", p.PreviewBox, "BOTTOMLEFT", 0, compactH and -4 or -8)
+  p.TimerRow:SetPoint("RIGHT", cc, "RIGHT", 0, 0)
+  p.TimerRow:SetHeight(compactH and 26 or 28)
   p.TimerLabel:SetText(compactW and "Every" or "Repeat every")
   p.TimerLabel:SetWidth(compactW and 34 or 80)
   p.Slider:SetWidth(compactW and 150 or 196)
   p.Spacing:ClearAllPoints()
-  p.SpacingCaption:ClearAllPoints()
-  if compactH then
-    -- "[x] Wait for [3] lines" shares the timer row, right of the slider (<= 364 px)
-    p.Spacing:SetPoint("LEFT", p.SliderValue, "RIGHT", 8, 0)
-    p.SpacingCaption:Hide()
-    p.SpacingStatus:Hide()
-  else
-    p.Spacing:SetPoint("TOPLEFT", p.TimerRow, "BOTTOMLEFT", 0, -3)   -- own 22 px row (17 px checkbox)
-    p.SpacingCaption:SetPoint("TOPLEFT", p.TimerRow, "BOTTOMLEFT", 23, -22)
-    p.SpacingCaption:SetPoint("RIGHT", cc, "RIGHT", -12, 0)
-    p.SpacingCaption:Show()
-    p.SpacingStatus:Show()
-  end
+  p.Spacing:SetPoint("TOPLEFT", p.TimerRow, "BOTTOMLEFT", 0, compactH and -2 or -4)
+  p.SpacingN:SetHeight(compactH and 24 or 28)
+  p.SpacingCaption:SetShown(not compactH and not compactW)
+  p.SpacingStatus:SetShown(not compactH)
+
+  -- Buttons + the single status block: beside each other when wide, status stacked above the buttons when narrow.
   p.StartStop:SetWidth(compactW and 100 or 118)
   p.PostAd:SetWidth(compactW and 176 or 190)
-  p.StatusWell:SetHeight(compactH and 22 or 28)
+  p.ActionBar:ClearAllPoints()
+  p.StatusBlock:ClearAllPoints()
+  p.StatusBlock:SetHeight(compactH and 32 or 34)
+  if compactW then
+    p.ActionBar:SetPoint("BOTTOMLEFT", cc, "BOTTOMLEFT", 0, 10)
+    p.ActionBar:SetPoint("BOTTOMRIGHT", cc, "BOTTOMRIGHT", 0, 10)
+    p.StatusBlock:SetPoint("BOTTOMLEFT", p.ActionBar, "TOPLEFT", 0, 6)
+    p.StatusBlock:SetPoint("BOTTOMRIGHT", p.ActionBar, "TOPRIGHT", 0, 6)
+  else
+    p.ActionBar:SetPoint("BOTTOMRIGHT", cc, "BOTTOMRIGHT", 0, 10)
+    p.ActionBar:SetWidth(118 + 8 + 190)
+    p.StatusBlock:SetPoint("BOTTOMLEFT", cc, "BOTTOMLEFT", 0, 8)
+    p.StatusBlock:SetPoint("BOTTOMRIGHT", p.ActionBar, "BOTTOMLEFT", -10, -2)
+  end
 
   layoutBrowser(p)
 end
