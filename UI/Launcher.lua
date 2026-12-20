@@ -16,7 +16,8 @@ local GLYPH = "Interface\\AddOns\\TradeChatUI\\Media\\Textures\\tcui-launcher"
 local WHITE = "Interface\\Buttons\\WHITE8X8"
 local READY_TINT = { 1, 0.886, 0.478 }   -- #FFE27A
 local GOLD_BORDER = { 0.886, 0.698, 0.29, 1 }   -- #E2B24A
-local TIP_COPY = "This is your |cffffd24aTradeChatUI|r button. Click to open or hide your Trade feed, Trade Chat tab, and advertiser (only appears in cities)."
+local TIP_COPY = "TradeChatUI - Click here to open"
+local TIP_PULSE = false   -- Gate 1: static native glow (no animation, no per-frame script)
 
 local button, tip
 local lastState = { visible = false, status = "HIDDEN" }
@@ -144,61 +145,172 @@ function Launcher.DismissTip()
   Launcher.RefreshTip()
 end
 
+-- Pure placement (AD-04 3.4): no frame API calls. btn = {l,r,t,b} and scr = {w,h} in UIParent units; box = {w,h}.
+local TIP_GAP, ARROW_IN, GLOW, MARGIN, ARROW_HALF, SLIDE_PAD = 20, 5, 11, 6, 27, 6
+
+local function clamp(v, lo, hi)
+  if lo > hi then return (lo + hi) / 2 end
+  if v < lo then return lo end
+  if v > hi then return hi end
+  return v
+end
+
+local OPPOSITE = { RIGHT = "LEFT", LEFT = "RIGHT" }
+
+function Launcher.TipLayout(btn, scr, box)
+  local E = GLOW + MARGIN
+  local cx, cy = (btn.l + btn.r) / 2, (btn.t + btn.b) / 2
+  local pref = (cx < scr.w / 2) and "RIGHT" or "LEFT"
+  local fits = {
+    RIGHT = btn.r + TIP_GAP + box.w + E <= scr.w,
+    LEFT = btn.l - TIP_GAP - box.w - E >= 0,
+    BELOW = btn.b - TIP_GAP - box.h - E >= 0,
+    ABOVE = btn.t + TIP_GAP + box.h + E <= scr.h,
+  }
+  local side = pref
+  for _, s in ipairs({ pref, OPPOSITE[pref], "BELOW", "ABOVE" }) do
+    if fits[s] then side = s; break end
+  end
+
+  local r = { side = side }
+  if side == "RIGHT" or side == "LEFT" then
+    local by = clamp(cy, E + box.h / 2, scr.h - E - box.h / 2)
+    local maxSlide = math.max(0, box.h / 2 - ARROW_HALF - SLIDE_PAD)
+    local ay = clamp(cy - by, -maxSlide, maxSlide)
+    r.y = by - cy
+    r.arrowY = ay
+    r.glowY = 0
+    if side == "RIGHT" then
+      r.point, r.relPoint, r.x = "LEFT", "RIGHT", TIP_GAP
+      r.arrowPoint, r.arrowX, r.deg, r.glowX = "LEFT", -ARROW_IN, 90, -4
+    else
+      r.point, r.relPoint, r.x = "RIGHT", "LEFT", -TIP_GAP
+      r.arrowPoint, r.arrowX, r.deg, r.glowX = "RIGHT", ARROW_IN, 270, 4
+    end
+  else
+    local bx = clamp(cx, E + box.w / 2, scr.w - E - box.w / 2)
+    local maxSlide = math.max(0, box.w / 2 - ARROW_HALF - SLIDE_PAD)
+    local ax = clamp(cx - bx, -maxSlide, maxSlide)
+    r.x = bx - cx
+    r.arrowX = ax
+    r.glowX = 0
+    if side == "BELOW" then
+      r.point, r.relPoint, r.y = "TOP", "BOTTOM", -TIP_GAP
+      r.arrowPoint, r.arrowY, r.deg, r.glowY = "TOP", ARROW_IN, 180, 4
+    else
+      r.point, r.relPoint, r.y = "BOTTOM", "TOP", TIP_GAP
+      r.arrowPoint, r.arrowY, r.deg, r.glowY = "BOTTOM", -ARROW_IN, 0, -4
+    end
+  end
+  return r
+end
+
+local function setRot(tex, deg)
+  if not tex then return end
+  local f = rawget(_G, "SetClampedTextureRotation")
+  if f then f(tex, deg)
+  elseif tex.SetRotation then tex:SetRotation(math.rad(deg)) end
+end
+
 function Launcher.PositionTip()
   if not (tip and button) then return end
-  local cx = button:GetCenter()
   local parent = rawget(_G, "UIParent")
+  local l, r, t, b = button:GetLeft(), button:GetRight(), button:GetTop(), button:GetBottom()
+  if not (parent and l and r and t and b) then return end
+  local k = button:GetEffectiveScale() / parent:GetEffectiveScale()
+  local lay = Launcher.TipLayout(
+    { l = l * k, r = r * k, t = t * k, b = b * k },
+    { w = parent:GetWidth(), h = parent:GetHeight() },
+    { w = tip:GetWidth(), h = tip:GetHeight() })
   tip:ClearAllPoints()
-  tip.arrow:ClearAllPoints()
-  if cx and parent and cx >= parent:GetWidth() / 2 then
-    tip:SetPoint("RIGHT", button, "LEFT", -10, 0)
-    tip.arrow:SetPoint("CENTER", tip, "RIGHT", 0, 0)
-  else
-    tip:SetPoint("LEFT", button, "RIGHT", 10, 0)
-    tip.arrow:SetPoint("CENTER", tip, "LEFT", 0, 0)
+  tip:SetPoint(lay.point, button, lay.relPoint, lay.x, lay.y)
+  local ah = tip.Arrow
+  if ah then
+    ah:ClearAllPoints()
+    ah:SetPoint("CENTER", tip, lay.arrowPoint, lay.arrowX, lay.arrowY)
+    if tip.arrowIsTemplate then
+      setRot(ah.Arrow, lay.deg)
+      setRot(ah.Glow, lay.deg)
+      if ah.Glow and ah.Arrow then
+        ah.Glow:ClearAllPoints()
+        ah.Glow:SetPoint("CENTER", ah.Arrow, "CENTER", lay.glowX, lay.glowY)
+      end
+    end
   end
 end
 
 local function buildTip()
   if tip then return tip end
-  local f = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
-  f:SetFrameStrata("DIALOG")
-  f:SetWidth(230)
-  f:SetClampedToScreen(true)
+  local f
+  local ok, made = pcall(CreateFrame, "Frame", nil, UIParent, "GlowBoxTemplate")
+  if ok and made then
+    f = made
+  else
+    f = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+    flatBackdrop(f)
+    f:SetBackdropColor(0, 0, 0, 1)
+    f:SetBackdropBorderColor(GOLD_BORDER[1], GOLD_BORDER[2], GOLD_BORDER[3], 1)
+    local cc = rawget(_G, "CreateColor")
+    if cc then
+      local bg = f:CreateTexture(nil, "BACKGROUND")
+      bg:SetPoint("TOPLEFT", 1, -1)
+      bg:SetPoint("BOTTOMRIGHT", -1, 1)
+      bg:SetColorTexture(1, 1, 1, 1)
+      pcall(bg.SetGradient, bg, "VERTICAL", cc(0.23, 0.19, 0, 1), cc(0, 0, 0, 1))
+    end
+  end
+  f:SetFrameStrata("FULLSCREEN_DIALOG")
+  f:SetFrameLevel(100)
+  f:SetToplevel(true)
   f:EnableMouse(true)
-  flatBackdrop(f)
-  f:SetBackdropColor(0.078, 0.063, 0.039, 0.95)
-  f:SetBackdropBorderColor(GOLD_BORDER[1], GOLD_BORDER[2], GOLD_BORDER[3], 1)
+  f:SetClampedToScreen(true)
 
-  -- Code-drawn pointer: a 45-degree rotated gold square centred on the edge facing the button
-  local arrow = f:CreateTexture(nil, "OVERLAY")
-  arrow:SetTexture(WHITE)
-  arrow:SetSize(12, 12)
-  arrow:SetVertexColor(GOLD_BORDER[1], GOLD_BORDER[2], GOLD_BORDER[3], 1)
-  if arrow.SetRotation then arrow:SetRotation(math.rad(45)) end
-  f.arrow = arrow
-
-  local text = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  text:SetPoint("TOPLEFT", 8, -8)
-  text:SetWidth(230 - 16 - 16)
+  local text = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightLeft")
   text:SetJustifyH("LEFT")
-  text:SetJustifyV("TOP")
-  text:SetWordWrap(true)
+  text:SetJustifyV("MIDDLE")
   text:SetText(TIP_COPY)
-  f.text = text
-  f:SetHeight(math.max(74, (text:GetStringHeight() or 58) + 16))
+  local tw, th = text:GetStringWidth() or 190, text:GetStringHeight() or 14
+  f:SetSize(math.max(236, math.ceil(tw) + 50), math.max(56, math.ceil(32 + th)))
+  text:SetPoint("LEFT", 16, 0)
+  text:SetPoint("RIGHT", -26, 0)
+  f.Text = text
 
-  local close = CreateFrame("Button", nil, f)
-  close:SetSize(16, 16)
-  close:SetPoint("TOPRIGHT", -4, -4)
-  local x = close:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  x:SetPoint("CENTER")
-  x:SetText("X")
-  close:SetScript("OnEnter", function() x:SetTextColor(1, 1, 1) end)
-  close:SetScript("OnLeave", function() x:SetTextColor(1, 0.82, 0) end)
+  local okA, holder = pcall(CreateFrame, "Frame", nil, f, "GlowBoxArrowTemplate")
+  if okA and holder then
+    f.arrowIsTemplate = true
+  else
+    holder = CreateFrame("Frame", nil, f)
+    local d = holder:CreateTexture(nil, "OVERLAY")
+    d:SetTexture(WHITE)
+    d:SetSize(12, 12)
+    d:SetPoint("CENTER")
+    d:SetVertexColor(GOLD_BORDER[1], GOLD_BORDER[2], GOLD_BORDER[3], 1)
+    if d.SetRotation then d:SetRotation(math.rad(45)) end
+    holder.Arrow = d
+  end
+  holder:SetSize(61, 61)
+  holder:SetFrameLevel(f:GetFrameLevel() + 1)
+  f.Arrow = holder
+
+  local close
+  if hasAtlas("common-icon-yellowx") then
+    close = CreateFrame("Button", nil, f)
+    close:SetSize(18, 18)
+    close:SetPoint("TOPRIGHT", -2, -2)
+    close:SetNormalAtlas("common-icon-yellowx")
+    if hasAtlas("common-icon-yellowx-down") then close:SetPushedAtlas("common-icon-yellowx-down") end
+    close:SetHighlightAtlas("common-icon-yellowx", "ADD")
+    local hl = close:GetHighlightTexture()
+    if hl then hl:SetAlpha(0.4) end
+  else
+    close = CreateFrame("Button", nil, f, "UIPanelCloseButtonNoScripts")
+    close:SetPoint("TOPRIGHT", 3, 3)
+  end
+  close:SetFrameLevel(f:GetFrameLevel() + 10)
   close:SetScript("OnClick", function() Launcher.DismissTip() end)
-  f.close = close
+  f.Close = close
 
+  f:SetScript("OnShow", function() Launcher.PositionTip() end)
   f:Hide()
   tip = f
   return f
@@ -414,7 +526,7 @@ end)
 
 if rawget(_G, "CreateFrame") then
   local ef = CreateFrame("Frame")
-  for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "UPDATE_CHAT_WINDOWS", "UPDATE_FLOATING_CHAT_WINDOWS" }) do
+  for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "UPDATE_CHAT_WINDOWS", "UPDATE_FLOATING_CHAT_WINDOWS", "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED" }) do
     pcall(ef.RegisterEvent, ef, e)
   end
   ef:SetScript("OnEvent", function()
@@ -422,4 +534,14 @@ if rawget(_G, "CreateFrame") then
     Launcher.RefreshTip()
   end)
   Launcher.eventFrame = ef
+
+  -- Re-aim after chat moves / Edit Mode (post-hooks; only our own frame is moved)
+  local hsf = rawget(_G, "hooksecurefunc")
+  if hsf and rawget(_G, "FCF_StopDragging") then
+    hsf("FCF_StopDragging", function() Launcher.Reanchor() end)
+  end
+  local reg = rawget(_G, "EventRegistry")
+  if reg and reg.RegisterCallback then
+    reg:RegisterCallback("EditMode.Exit", function() Launcher.Reanchor() end, Launcher)
+  end
 end
