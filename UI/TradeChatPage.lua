@@ -20,7 +20,6 @@ local CHATTER_DIM = 0.55
 local SEND_LABEL, SEND_LABEL_FALLBACK = "Send", "Send \194\187 open chat"   -- U+00BB: safe in every client font
 local JUMP_ICON = "Interface\\ChatFrame\\UI-ChatIcon-ScrollEnd-Up"
 local HINT = "Enter to send \194\183 Esc to leave the box \194\183 Shift-click an item or spell to insert its link \194\183 Up/Down recall sent"
-local HYPERLINK_KINDS = { item = true, spell = true, enchant = true, quest = true, talent = true, achievement = true, currency = true }
 
 local PLACEHOLDER = {
   NO_TRADE = "Not in Trade \226\128\148 enter a capital city",
@@ -364,12 +363,7 @@ local function buildPage(container)
     end
     updateJump(p)
   end)
-  m:SetScript("OnHyperlinkEnter", function(self, link)
-    local kind = type(link) == "string" and link:match("^(%a+):")
-    if not (kind and HYPERLINK_KINDS[kind]) or not GameTooltip then return end
-    GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
-    if not pcall(GameTooltip.SetHyperlink, GameTooltip, link) then GameTooltip:Hide() end
-  end)
+  m:SetScript("OnHyperlinkEnter", function(self, link) W.ShowLinkTooltip(self, "ANCHOR_CURSOR", link) end)
   m:SetScript("OnHyperlinkLeave", function() if GameTooltip then GameTooltip:Hide() end end)
   m:SetScript("OnHyperlinkClick", function(_, link, text, button)
     local plain = not (IsModifierKeyDown and IsModifierKeyDown())

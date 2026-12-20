@@ -186,6 +186,37 @@ function W.AttachTooltip(owner, title, body, anchor)
 end
 
 ----------------------------------------------------------------------
+-- Hover link guard (AD-07): only tooltip-safe link kinds ever reach GameTooltip:SetHyperlink.
+-- trade/player/BNplayer/channel/journal/garrmission/battlepet/unknown NEVER reach it on hover.
+----------------------------------------------------------------------
+W.HOVER_LINK_KINDS = {
+  item = true, spell = true, enchant = true, quest = true,
+  achievement = true, currency = true, talent = true, instancelock = true,
+}
+
+-- Pure. Accepts a raw payload or a full formatted link. Returns the payload when safe, else nil.
+function W.HoverLinkPayload(link)
+  if type(link) ~= "string" or link == "" then return nil end
+  local payload = link:match("|H(.-)|h") or link
+  local kind = payload:match("^(%a+):")
+  if kind and W.HOVER_LINK_KINDS[kind] then return payload end
+  return nil
+end
+
+function W.CanHoverTooltipLink(link) return W.HoverLinkPayload(link) ~= nil end
+
+-- The ONLY GameTooltip:SetHyperlink call site in the addon. Rejected link: returns false, GameTooltip untouched.
+function W.ShowLinkTooltip(owner, anchor, link)
+  local payload = W.HoverLinkPayload(link)
+  local tt = rawget(_G, "GameTooltip")
+  if not (payload and owner and tt) then return false end
+  tt:SetOwner(owner, anchor or "ANCHOR_RIGHT")
+  if pcall(tt.SetHyperlink, tt, payload) then return true end
+  tt:Hide()
+  return false
+end
+
+----------------------------------------------------------------------
 -- Card / panel: bg1 fill, UI-Tooltip-Border edge in trimQuiet, optional gold heading + 1px rule
 ----------------------------------------------------------------------
 function W.Card(parent, heading)
