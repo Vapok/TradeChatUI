@@ -18,7 +18,8 @@
     "../CommunityDKPForever",
     "/home/vapok/Games/battlenet/drive_c/Program Files (x86)/World of Warcraft/_forever_/Interface/AddOns/Guildy",
     "/home/vapok/Games/battlenet/drive_c/Program Files (x86)/World of Warcraft/_forever_/Interface/AddOns/LFGForever",
-    "/home/vapok/Games/battlenet/drive_c/Program Files (x86)/World of Warcraft/_forever_/Interface/AddOns/ForeverRecipes"
+    "/home/vapok/Games/battlenet/drive_c/Program Files (x86)/World of Warcraft/_forever_/Interface/AddOns/ForeverRecipes",
+    "/home/vapok/Games/battlenet/drive_c/Program Files (x86)/World of Warcraft/_forever_/Interface/AddOns/HealKit"
   ],
   "qa_rules_module": "",
   "run_test_suites_in_qa": true,
