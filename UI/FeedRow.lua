@@ -205,12 +205,7 @@ local function build(row)
   row.IconBorder:SetSize(62, 62)
   row.IconBorder:SetPoint("CENTER", row.IconBtn, "CENTER", 0, 0)
   row.IconBtn:SetScript("OnEnter", function(self)
-    local link = row.iconLink
-    if link and GameTooltip then
-      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-      pcall(GameTooltip.SetHyperlink, GameTooltip, link)
-      GameTooltip:Show()
-    end
+    if W.ShowLinkTooltip(self, "ANCHOR_RIGHT", row.iconLink) then GameTooltip:Show() end
   end)
   row.IconBtn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
   hookHover(row.IconBtn, row)
@@ -259,10 +254,7 @@ local function build(row)
     lb:Hide()
     lb:RegisterForClicks("LeftButtonUp")
     lb:SetScript("OnEnter", function(self)
-      if not (self.link and GameTooltip) then return end
-      GameTooltip:SetOwner(self, "ANCHOR_CURSOR_RIGHT")
-      pcall(GameTooltip.SetHyperlink, GameTooltip, self.link)
-      GameTooltip:Show()
+      if W.ShowLinkTooltip(self, "ANCHOR_CURSOR_RIGHT", self.link) then GameTooltip:Show() end
     end)
     lb:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     lb:SetScript("OnClick", function(self, button)
