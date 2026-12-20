@@ -453,6 +453,9 @@ ns.commands.debug = function(rest)
   elseif sub == "footer" then
     if ns.MainWindow and ns.MainWindow.DebugFooter then ns.MainWindow.DebugFooter()
     else ns.Print("debug footer: MainWindow not loaded") end
+  elseif sub == "header" then
+    if ns.MainWindow and ns.MainWindow.DebugHeader then ns.MainWindow.DebugHeader()
+    else ns.Print("debug header: MainWindow not loaded") end
   else
     ns.Print("debug: spike | channel | hub | spells | skills | lockbox")
   end
