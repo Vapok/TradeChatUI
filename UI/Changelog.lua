@@ -1,4 +1,4 @@
--- UI/Changelog.lua: TCUI-009 standalone in-game Change Log window (AD-02 §7.3-7.4, UX §10.9).
+-- UI/Changelog.lua: TCUI-009 standalone in-game Change Log window (AD-02 7.3-7.4, UX 10.9).
 -- Modeled on CommunityDKPForever CreateChangeLog: own movable chrome frame, medallion, ruby X, in UISpecialFrames.
 -- Plain NON-secure frame: Show/Hide are legal in combat; the startup auto-open is deferred until PLAYER_REGEN_ENABLED.
 -- Content comes from ns.ChangelogData (Data/Changelog.lua); only entries[1] is shown.
@@ -44,7 +44,7 @@ function Changelog.CurrentVersion()
 end
 
 ----------------------------------------------------------------------
--- UISpecialFrames helpers (Esc ordering, AD-02 §7.4)
+-- UISpecialFrames helpers (Esc ordering, AD-02 7.4)
 ----------------------------------------------------------------------
 local function indexOf(name)
   for i, n in ipairs(UISpecialFrames) do if n == name then return i end end
@@ -104,7 +104,7 @@ function Changelog.KindTag(kind)
   return { tostring(kind):upper(), "text" }
 end
 
-local TAG_W, TAG_H, TAG_GAP = 86, 18, 10
+local TAG_W, TAG_H, TAG_GAP = 76, 18, 10
 local WARM_TINT = { 0.95, 0.88, 0.78 }   -- same Rock canvas tint as MainWindow (C66)
 
 local function colorOf(token)
@@ -120,22 +120,9 @@ local function buildBullets(child, e)
     row:SetPoint("TOPLEFT", child, "TOPLEFT", 0, -y)
     row:SetWidth(TEXT_W + 14)
     local tag = Changelog.KindTag(note.kind or "")
-    local kc = colorOf(tag[2])
-    local bg0 = colorOf("bg0")
-    local pill = CreateFrame("Frame", nil, row)
-    pill:SetSize(TAG_W, TAG_H)
+    local pill = W.Pill(row, TAG_H)
     pill:SetPoint("TOPLEFT", row, "TOPLEFT", 0, -1)
-    local edge = pill:CreateTexture(nil, "BACKGROUND")
-    edge:SetAllPoints()
-    edge:SetColorTexture(kc[1], kc[2], kc[3], 1)
-    local fill = pill:CreateTexture(nil, "BORDER")
-    fill:SetPoint("TOPLEFT", pill, "TOPLEFT", 1, -1)
-    fill:SetPoint("BOTTOMRIGHT", pill, "BOTTOMRIGHT", -1, 1)
-    fill:SetColorTexture(bg0[1], bg0[2], bg0[3], 1)
-    local lab = pill:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    lab:SetPoint("CENTER", pill, "CENTER", 0, 0)
-    lab:SetText(tag[1])
-    W.SetColor(lab, tag[2])
+    pill:Set(tag[1], tag[2])
     local fs = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     fs:SetPoint("TOPLEFT", row, "TOPLEFT", TAG_W + TAG_GAP, 0)
     fs:SetWidth(textW)
@@ -230,7 +217,7 @@ local function build()
   local height = math.max(MIN_H, math.min(MAX_H, want))
   f:SetSize(WIDTH, height)
 
-  -- Scrollbar: native MinimalScrollBar when available, else a recessed groove rail.
+  -- Scrollbar: native MinimalScrollBar when available, else a slim muted-bronze rail.
   local bar = W.FromTemplate and W.FromTemplate("EventFrame", card, "MinimalScrollBar")
   local su = rawget(_G, "ScrollUtil")
   local native = false
@@ -245,15 +232,15 @@ local function build()
   if not native then
     if bar and bar.Hide then bar:Hide() end
     rail = CreateFrame("Frame", nil, card)
-    rail:SetWidth(8)
+    rail:SetWidth(4)
     rail:SetPoint("TOPRIGHT", card, "TOPRIGHT", -8, -8)
     rail:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -8, 8)
     local track = rail:CreateTexture(nil, "BACKGROUND")
     track:SetAllPoints()
-    track:SetColorTexture(W.C.bg0[1], W.C.bg0[2], W.C.bg0[3], 1)
+    track:SetColorTexture(W.C.bg0[1], W.C.bg0[2], W.C.bg0[3], 0.5)
     thumb = rail:CreateTexture(nil, "ARTWORK")
-    thumb:SetWidth(8)
-    thumb:SetColorTexture(W.C.trim[1], W.C.trim[2], W.C.trim[3], 1)
+    thumb:SetWidth(4)
+    thumb:SetColorTexture(W.C.trimQuiet[1], W.C.trimQuiet[2], W.C.trimQuiet[3], 0.9)   -- muted bronze, never bright gold
     rail:Hide()
     f.Rail = rail
   end
