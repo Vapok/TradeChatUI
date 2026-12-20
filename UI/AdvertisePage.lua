@@ -244,6 +244,10 @@ local function refreshStatus(p)
     p.StatusSub:SetText(m.sub)
     p.StatusSub:SetShown(m.sub ~= "")
     p.StatusFull = m.sub
+    if p.StatusBlock and p.StatusSub.GetNumLines then
+      local base = p.compactH and 32 or 34
+      p.StatusBlock:SetHeight((m.sub ~= "" and p.StatusSub:GetNumLines() > 1) and 46 or base)
+    end
   end
   if p.Spacing then
     if c.spacingEnabled then
@@ -262,6 +266,13 @@ local function keybindText()
   return key and ("Post Ad keybind: [" .. key .. "]") or "Post Ad keybind: not set"
 end
 
+-- Pure: width of the visible button run (Post Ad only counts while shown), so the status block gets the rest.
+function AdvertisePage.ActionBarWidth(showPost, compactW)
+  local startW = compactW and 100 or 118
+  local postW = compactW and 176 or 190
+  return startW + (showPost and (8 + postW) or 0)
+end
+
 local function refreshActionBar(p)
   local info = Advertiser.Info()
   local running = Advertiser.IsRunning()
@@ -273,6 +284,7 @@ local function refreshActionBar(p)
   p.StartStop:SetVariant(sm.startStop.kind)
   local b = p.PostAd
   b:SetShown(sm.showPost)
+  if not p.compactW then p.ActionBar:SetWidth(AdvertisePage.ActionBarWidth(sm.showPost, false)) end
   p.StartStop:ClearAllPoints()
   if sm.showPost then
     p.StartStop:SetPoint("RIGHT", b, "LEFT", -8, 0)
@@ -380,7 +392,7 @@ end
 local function paintChip(chip)
   local active = chip.key == sourceKey
   if active then
-    W.Paint(chip, "bg3", "trim")                    -- gold ring + lit gradient
+    W.Paint(chip, "bg3", { C.trimQuiet[1], C.trimQuiet[2], C.trimQuiet[3], 0.7 })  -- soft: lit gradient + underline, no gold ring
     W.SetColor(chip.Name, "labelActive")
   elseif chip.hover then
     W.Paint(chip, "bg1", HOVER_EDGE)                -- hover edge #B8962E
@@ -389,8 +401,8 @@ local function paintChip(chip)
     W.Paint(chip, "bg0", "trimQuiet")               -- dark recess, bronze edge
     W.SetColor(chip.Name, chip.unscanned and "textDisabled" or "textMuted")
   end
-  chip.Ring:SetShown(active)
   chip.Lit:SetShown(active)
+  chip.Underline:SetShown(active)
   chip.Icon:SetVertexColor(1, 1, 1, chip.unscanned and 0.55 or 1)
 end
 
@@ -495,12 +507,12 @@ local function refreshChips(p)
         CreateColor(C.tabActBot[1], C.tabActBot[2], C.tabActBot[3], 1), CreateColor(lit[1], lit[2], lit[3], 1))
       if not ok then chip.Lit:SetColorTexture(C.tabActMid[1], C.tabActMid[2], C.tabActMid[3], 1) end
       chip.Lit:Hide()
-      chip.Ring = W.NewFrame(chip)                                    -- selected: second gold pixel (2 px ring)
-      chip.Ring:SetPoint("TOPLEFT", chip, "TOPLEFT", 1, -1)
-      chip.Ring:SetPoint("BOTTOMRIGHT", chip, "BOTTOMRIGHT", -1, 1)
-      chip.Ring:EnableMouse(false)
-      W.Paint(chip.Ring, CLEAR, "trim")
-      chip.Ring:Hide()
+      chip.Underline = chip:CreateTexture(nil, "OVERLAY")             -- selected: crisp 2 px bronze-gold underline (W.Segmented idiom)
+      chip.Underline:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 0.85)
+      chip.Underline:SetHeight(2)
+      chip.Underline:SetPoint("BOTTOMLEFT", chip, "BOTTOMLEFT", 8, 1)
+      chip.Underline:SetPoint("BOTTOMRIGHT", chip, "BOTTOMRIGHT", -8, 1)
+      chip.Underline:Hide()
       chip.Icon, chip.Slot = newSlotIcon(chip, 30)
       chip.Icon:SetPoint("LEFT", chip, "LEFT", 9, 0)
       chip.Badge = W.CountBadge(chip)
@@ -958,12 +970,13 @@ local function buildActionRow(p, card)
     .. "Session only: reloading the UI stops the campaign. Nothing is ever sent without your click.")
 
   -- Post Ad button + pulsing halo (AnimationGroup via W.Pulse; no per-frame script)
-  p.Halo = bar:CreateTexture(nil, "BACKGROUND")
   p.PostAd = W.Button(bar, "Post Ad", "primary", 190, 30)
   p.PostAd:SetPoint("RIGHT", bar, "RIGHT", 0, 0)
-  p.Halo:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 0.4)
-  p.Halo:SetPoint("TOPLEFT", p.PostAd, "TOPLEFT", -4, 4)
-  p.Halo:SetPoint("BOTTOMRIGHT", p.PostAd, "BOTTOMRIGHT", 4, -4)
+  p.Halo = p.PostAd:CreateTexture(nil, "ARTWORK", nil, 7)       -- soft inner glow, inside the button (never outside)
+  p.Halo:SetTexture("Interface\\Buttons\\UI-Panel-Button-Highlight")
+  p.Halo:SetTexCoord(0, 0.625, 0, 0.6875)
+  p.Halo:SetBlendMode("ADD")
+  p.Halo:SetAllPoints(p.PostAd)
   p.Halo:Hide()
   p.Sliver = p.PostAd:CreateTexture(nil, "ARTWORK")
   p.Sliver:SetColorTexture(C.trimQuiet[1], C.trimQuiet[2], C.trimQuiet[3], 0.9)
@@ -992,7 +1005,8 @@ local function buildActionRow(p, card)
   p.StatusSub = W.Text(blk, "meta", "", "LEFT", "textMuted")
   p.StatusSub:SetPoint("TOPLEFT", p.StatusTitle, "BOTTOMLEFT", 0, -2)
   p.StatusSub:SetPoint("RIGHT", blk, "RIGHT", 0, 0)
-  p.StatusSub:SetWordWrap(false)
+  p.StatusSub:SetWordWrap(true)
+  if p.StatusSub.SetMaxLines then p.StatusSub:SetMaxLines(2) end
   W.AttachTooltip(blk, "Campaign status", function() return p.StatusFull ~= "" and p.StatusFull or nil end)
 end
 
@@ -1207,7 +1221,7 @@ local function relayout(p)
     p.StatusBlock:SetPoint("BOTTOMRIGHT", p.ActionBar, "TOPRIGHT", 0, 6)
   else
     p.ActionBar:SetPoint("BOTTOMRIGHT", cc, "BOTTOMRIGHT", 0, 10)
-    p.ActionBar:SetWidth(118 + 8 + 190)
+    p.ActionBar:SetWidth(AdvertisePage.ActionBarWidth(not p.statusModel or p.statusModel.showPost, false))
     p.StatusBlock:SetPoint("BOTTOMLEFT", cc, "BOTTOMLEFT", 0, 8)
     p.StatusBlock:SetPoint("BOTTOMRIGHT", p.ActionBar, "BOTTOMLEFT", -10, -2)
   end
