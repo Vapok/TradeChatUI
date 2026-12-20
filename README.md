@@ -11,7 +11,7 @@ TradeChatUI gives you a calmer way to keep up with Trade chat. It sorts the post
 
 ## Tabs
 
-The window has five tabs along the bottom: **Selling**, **Buying**, **Services**, **Trade Chat**, and **Advertise**. Each tab shows a count badge so you can see what is waiting.
+The window has five tabs along the bottom: **Selling**, **Buying**, **Services**, **Trade Chat**, and **Advertise**. Each tab shows a rounded crimson count badge so you can see what is waiting. The window uses the game's own frames, buttons, and scrollbars.
 
 ### Selling, Buying, and Services
 
@@ -63,7 +63,7 @@ Trade is hidden from your default chat windows out of the box, so it stays out o
 The Advertise tab helps you post your own ads for items and services.
 
 1. **Saved Templates** sits across the top. Pick a saved template, or choose **New from current text...** from the menu to save the ad you are writing.
-2. Pick a source below the templates. Each crafting profession has its own chip with a live recipe count, and **Class Services** and **Bag Items** have chips too. Search the list, then click a recipe (or its Add button) to put it in your ad text.
+2. Pick a source below the templates. Each crafting profession has its own chip with its game icon and a live recipe count, and **Class Services** and **Bag Items** have chips too. Search the list, then click a recipe (or its Add button) to put it in your ad text.
 3. Each recipe shows a difficulty dot: orange, yellow, green, or grey. The dot reflects your last scan of that profession.
 4. Set how often the ad should repeat. The first post is ready as soon as you press Start.
 5. When the ad is ready, the **READY — Click to Post** button pulses. Click it to post. The game needs a real click or key press for every post, so the addon never sends an ad by itself.
@@ -87,7 +87,9 @@ When you are in a major city, a TradeChatUI button appears on your chat window. 
 
 ## Footer
 
-A bar along the bottom of the window shows your counts. On the Advertise tab it shows your campaign status. The footer tightens up when the window is narrow. It also has the **Hide Trade in chat windows** checkbox.
+A bar along the bottom of the window shows your counts. The footer tightens up when the window is narrow. It also has the **Hide Trade in chat windows** checkbox.
+
+On the Advertise tab, your campaign status appears once, right beside the **Start campaign** and **Stop campaign** buttons.
 
 ## Options and Watchlist
 
