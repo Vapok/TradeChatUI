@@ -53,7 +53,12 @@ local function classColor(class)
   local rc = rawget(_G, "RAID_CLASS_COLORS")
   local c = rc and class and rc[class]
   if c then return c.r, c.g, c.b end
-  return C.textMuted[1], C.textMuted[2], C.textMuted[3]
+  return C.gold[1], C.gold[2], C.gold[3]   -- unknown class: gold
+end
+
+-- Whisper is the primary action on a personal match (UX 13.5), secondary otherwise. Pure.
+function FeedRow.ActionKind(isRelevant)
+  return isRelevant and "primary" or "secondary"
 end
 
 local function itemIcon(listing)
@@ -113,12 +118,7 @@ end
 local function refreshHover(row)
   local over = row:IsMouseOver()
   row.hover = over
-  local rel = row.listing and ns.Store.IsRelevant(row.listing)
-  local c
-  if rel then c = over and C.matchHover or C.matchTint else c = over and C.bg3 or C.bg1 end
-  row.Bg:SetColorTexture(c[1], c[2], c[3], 1)
-  local r = (rel and over) and C.trim or C.rule
-  row.Rule:SetColorTexture(r[1], r[2], r[3], 1)
+  if row.Art then row.Art.SetHover(over) end
   local a = over and 1 or 0.6
   for _, b in ipairs(row.Actions) do b:SetAlpha(a) end
 end
@@ -128,28 +128,9 @@ local function hookHover(frame, row)
   frame:HookScript("OnLeave", function() refreshHover(row) end)
 end
 
-local function actionButton(row, kind, xOffset, icon, glyph, hoverColor)
-  local b = W.NewFrame(row, "Button")
-  b:SetSize(26, 26)
+local function actionButton(row, kind, xOffset, icon, glyph)
+  local b = W.SquareButton(row, icon or glyph, 26)
   b:SetPoint("TOPRIGHT", row, "TOPRIGHT", xOffset, -12)
-  W.Paint(b, "bg2", "line")
-  if icon then
-    b.Icon = b:CreateTexture(nil, "OVERLAY")
-    b.Icon:SetSize(16, 16)
-    b.Icon:SetPoint("CENTER")
-    b.Icon:SetTexture(icon)
-  else
-    b.Label = W.Text(b, "heading", glyph, "CENTER", "textMuted")
-    b.Label:SetPoint("CENTER")
-  end
-  b:HookScript("OnEnter", function(self)
-    W.Paint(self, "bg3", hoverColor or "trim")
-    if self.Label then W.SetColor(self.Label, hoverColor == "negative" and "negative" or "gold") end
-  end)
-  b:HookScript("OnLeave", function(self)
-    W.Paint(self, "bg2", "line")
-    if self.Label then W.SetColor(self.Label, "textMuted") end
-  end)
   hookHover(b, row)
   b.kind = kind
   row.Actions[#row.Actions + 1] = b
@@ -159,32 +140,19 @@ end
 local function build(row)
   row.built = true
   row.Actions = {}
-  row.Bg = row:CreateTexture(nil, "BACKGROUND")
-  row.Bg:SetAllPoints()
-  row.Bg:SetColorTexture(C.bg1[1], C.bg1[2], C.bg1[3], 1)
-  row.Rule = row:CreateTexture(nil, "BORDER")
-  row.Rule:SetColorTexture(C.rule[1], C.rule[2], C.rule[3], 1)
-  row.Rule:SetHeight(1)
-  row.Rule:SetPoint("BOTTOMLEFT")
-  row.Rule:SetPoint("BOTTOMRIGHT")
-
-  row.MatchBar = row:CreateTexture(nil, "ARTWORK")
-  row.MatchBar:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 1)
-  row.MatchBar:SetWidth(4)
-  row.MatchBar:SetPoint("TOPLEFT")
-  row.MatchBar:SetPoint("BOTTOMLEFT")
-  row.MatchBar:Hide()
+  W.RowArt(row)   -- hover, divider, gold accent + warm wash on a personal match (one call per pooled row)
 
   -- Icon (hover -> native item tooltip)
   row.IconBtn = CreateFrame("Button", nil, row)
   row.IconBtn:SetSize(36, 36)
   row.IconBtn:SetPoint("LEFT", row, "LEFT", 12, 0)
-  row.IconBorder = row.IconBtn:CreateTexture(nil, "BACKGROUND")
-  row.IconBorder:SetPoint("TOPLEFT", -1, 1)
-  row.IconBorder:SetPoint("BOTTOMRIGHT", 1, -1)
-  row.IconBorder:SetColorTexture(C.line[1], C.line[2], C.line[3], 1)
   row.Icon = row.IconBtn:CreateTexture(nil, "ARTWORK")
-  row.Icon:SetAllPoints()
+  row.Icon:SetPoint("TOPLEFT", 2, -2)
+  row.Icon:SetPoint("BOTTOMRIGHT", -2, 2)
+  row.IconBorder = row.IconBtn:CreateTexture(nil, "OVERLAY")   -- native action-slot frame
+  row.IconBorder:SetTexture("Interface\\Buttons\\UI-Quickslot2")
+  row.IconBorder:SetSize(62, 62)
+  row.IconBorder:SetPoint("CENTER", row.IconBtn, "CENTER", 0, 0)
   row.IconBtn:SetScript("OnEnter", function(self)
     local link = row.iconLink
     if link and GameTooltip then
@@ -286,9 +254,10 @@ local function build(row)
   row.TTL.Bg:SetColorTexture(C.bg0[1], C.bg0[2], C.bg0[3], 1)
 
   -- Quick actions
-  local whisper = actionButton(row, "whisper", -98, ICON_WHISPER, nil, "trim")
-  local snooze = actionButton(row, "snooze", -68, ICON_SNOOZE, nil, "trim")
-  local dismiss = actionButton(row, "dismiss", -38, nil, "x", "negative")
+  local whisper = actionButton(row, "whisper", -98, ICON_WHISPER)
+  local snooze = actionButton(row, "snooze", -68, ICON_SNOOZE)
+  local dismiss = actionButton(row, "dismiss", -38, nil, "x")
+  row.WhisperBtn = whisper
   -- Age / Chip / ReasonDetail chain off the Whisper button: 32 px clearance before it (F18)
   row.Age:ClearAllPoints()
   row.Age:SetPoint("TOPRIGHT", whisper, "TOPLEFT", -32, 4)
@@ -433,7 +402,13 @@ function FeedRow.Update(row)
   row.Chip:SetShown(rc >= 2)
   row.Chip.Label:SetText("x" .. rc)
 
-  row.MatchBar:SetShown(ns.Store.IsRelevant(l))
+  local rel = ns.Store.IsRelevant(l) and true or false
+  row.Art.SetMatch(rel)
+  local kind = FeedRow.ActionKind(rel)
+  if row.whisperKind ~= kind then
+    row.whisperKind = kind
+    row.WhisperBtn:SetVariant(rel and kind or "icon")
+  end
   refreshHover(row)
   FeedRow.Tick(row)
 end

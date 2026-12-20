@@ -517,6 +517,11 @@ local function layoutFooter(ft)
   MW.FitAdStatus()
 end
 
+-- Pure: does the footer carry the right-hand ad strip on this tab? (false on Advertise, AD-05 X-2)
+function MW.FooterAdStrip(key)
+  return key ~= "ADVERTISE"
+end
+
 -- Ad status text/dot/buttons: normal strip, compact (hidden), or Advertise-tab "Campaign" mode (Gate 1 G-3a).
 function MW.FitAdStatus()
   local ft = frame and frame.Footer
@@ -524,14 +529,10 @@ function MW.FitAdStatus()
   local text, dot = ft.AdText, ft.AdDot
   local running = adStripState ~= "stopped"
   text:ClearAllPoints()
-  if activeKey == "ADVERTISE" then
+  if not MW.FooterAdStrip(activeKey) then
+    -- X-2: on Advertise the campaign status lives once, beside Start/Stop campaign in the Composer.
+    text:Hide(); dot:Hide()
     ft.AdButton:Hide(); ft.AdReadyButton:Hide()
-    text:SetPoint("RIGHT", ft, "RIGHT", -14, CAP_NUDGE_Y)
-    text:SetText(running and "Campaign running" or "Campaign stopped")
-    W.SetColor(text, running and "positive" or "textMuted")
-    if running then dot:SetToken("positive") end
-    text:SetShown(true)
-    dot:SetShown(running)
   else
     text:SetPoint("RIGHT", ft.AdButton, "LEFT", -10, CAP_NUDGE_Y)
     ft.AdButton:SetShown(adStripState ~= "ready")
@@ -540,7 +541,7 @@ function MW.FitAdStatus()
     dot:SetShown(not footerCompact and running)
   end
   text:SetWidth(0)
-  if text:IsShown() and activeKey ~= "ADVERTISE" then
+  if text:IsShown() and MW.FooterAdStrip(activeKey) then
     local buttonLeft = (ft:GetWidth() or 0) - 10 - 128
     local available = buttonLeft - 10 - ((ft.CheckRight or 0) + 16) - 14
     if available > 0 and (text:GetStringWidth() or 0) > available then text:SetWidth(available) end

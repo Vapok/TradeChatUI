@@ -22,6 +22,10 @@ local PAGES = {
 local SEEN_DELAY = 1.5
 local SEARCH_DEBOUNCE = 0.15
 local POPOVER_ROWS = 8
+local HEADER_H = 44       -- level-0 header row (one line)
+local HEADER_H2 = 76      -- two-tier header at narrow widths
+local TIER_WIDE = 1040    -- >= : search 300 + "Showing" text
+local TIER_NARROW = 930   -- <  : search + toggle drop to a second tier
 
 local built = {}       -- key -> page frame
 
@@ -207,7 +211,7 @@ local function snoozedDisplayName(senderKey)
 end
 
 local function buildPopover(page)
-  local p = W.Card(page, "Snoozed senders")
+  local p = W.Panel(page)
   p:SetSize(340, 64 + POPOVER_ROWS * 26)
   p:SetFrameStrata("DIALOG")
   p:SetFrameLevel(page:GetFrameLevel() + 60)
@@ -215,18 +219,20 @@ local function buildPopover(page)
   p:EnableMouse(true)
   p:Hide()
   p.Rows = {}
+  p.Title = W.Text(p, "heading", "Snoozed senders", "LEFT", "gold")
+  p.Title:SetPoint("TOPLEFT", p, "TOPLEFT", 16, -14)
   for i = 1, POPOVER_ROWS do
     local r = CreateFrame("Frame", nil, p)
     r:SetHeight(24)
-    r:SetPoint("TOPLEFT", p, "TOPLEFT", 12, -34 - (i - 1) * 26)
-    r:SetPoint("TOPRIGHT", p, "TOPRIGHT", -12, -34 - (i - 1) * 26)
+    r:SetPoint("TOPLEFT", p, "TOPLEFT", 16, -38 - (i - 1) * 26)
+    r:SetPoint("TOPRIGHT", p, "TOPRIGHT", -16, -38 - (i - 1) * 26)
     r.Name = W.Text(r, "body", "", "LEFT")
     r.Name:SetPoint("LEFT", r, "LEFT", 0, 0)
     r.Name:SetWidth(150)
     r.Name:SetWordWrap(false)
     r.Time = W.Text(r, "caption", "", "LEFT", "textMuted")
     r.Time:SetPoint("LEFT", r.Name, "RIGHT", 6, 0)
-    r.Btn = W.Button(r, "Unsnooze", "normal", 78, 22)
+    r.Btn = W.Button(r, "Unsnooze", "secondary", 78, 22)
     r.Btn:SetPoint("RIGHT", r, "RIGHT", 0, 0)
     r.Btn:SetScript("OnClick", function() if r.senderKey then ns.Store.Unsnooze(r.senderKey) end end)
     r:Hide()
@@ -328,7 +334,7 @@ function FeedPage.Sync(page, syncMode)
   -- header texts / pills
   local unseen, total = 0, #all
   for _, l in ipairs(all) do if ns.Store.IsRelevant(l) and not l.seen then unseen = unseen + 1 end end
-  page.Card.RightText:SetText(string.format("%d new  -  rows expire after %s", unseen, FeedRow.FormatClock(ns.G().ttl or 300)))
+  page.Subtitle:SetText(string.format("%d new  -  rows expire after %s", unseen, FeedRow.FormatClock(ns.G().ttl or 300)))
   page.Showing:SetText(string.format("Showing %d of %d", #wanted, total))
   page.hasPending = pending > 0
   page.NewPill:SetShown(pending > 0)
@@ -336,6 +342,7 @@ function FeedPage.Sync(page, syncMode)
     page.NewPill:SetText(string.format("%d new - show", pending))
   end
   page.ClearBtn:SetShown(needle ~= "")
+  page.Layout(page)
 
   local filterMode = mode(key)
   local snoozed = #ns.Store.ListSnoozed()
@@ -394,28 +401,44 @@ local function buildPage(container, key)
   page.search, page.searchRaw = "", ""
   built[key] = page
 
-  -- Toolbar
-  local tb = CreateFrame("Frame", nil, page)
-  tb:SetHeight(28)
-  tb:SetPoint("TOPLEFT", page, "TOPLEFT", 0, 0)
-  tb:SetPoint("TOPRIGHT", page, "TOPRIGHT", 0, 0)
-  page.Toolbar = tb
+  -- Level-0 page header row (no box): title + muted subtitle left; Snoozed, Clear, All|Relevant, Search right-to-left.
+  local hd = CreateFrame("Frame", nil, page)
+  hd:SetHeight(HEADER_H)
+  hd:SetPoint("TOPLEFT", page, "TOPLEFT", 0, 0)
+  hd:SetPoint("TOPRIGHT", page, "TOPRIGHT", 0, 0)
+  page.Toolbar = hd
 
-  page.Search = W.EditBox(tb, 240, 28, "Search items, senders, reasons...")
-  page.Search:SetPoint("LEFT", tb, "LEFT", 0, 0)
+  page.Title = W.Text(hd, "title", def.heading, "LEFT", "gold")
+  page.Title:SetPoint("TOPLEFT", hd, "TOPLEFT", 2, -4)
+  page.Subtitle = W.Text(hd, "caption", "", "LEFT", "textMuted")
+  page.Subtitle:SetPoint("TOPLEFT", page.Title, "BOTTOMLEFT", 0, -3)
+  page.Underline = hd:CreateTexture(nil, "ARTWORK")
+  page.Underline:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 0.85)
+  page.Underline:SetHeight(1.5)
+  page.Underline:SetPoint("BOTTOMLEFT", hd, "BOTTOMLEFT", 0, 0)
+  page.Underline:SetPoint("BOTTOMRIGHT", hd, "BOTTOMRIGHT", 0, 0)
+
+  page.SnoozedButton = W.Button(hd, "Snoozed senders (0)", "secondary", 160, 26)
+  page.SnoozedButton:SetScript("OnClick", function()
+    local p = page.Popover
+    if p:IsShown() then p:Hide() else p:Show(); refreshPopover(page) end
+  end)
+  W.AttachTooltip(page.SnoozedButton, "Snoozed senders", "Senders you snoozed. Unsnooze one to see their listings again.")
+
+  page.ClearBtn = W.Button(hd, "Clear filters", "secondary", 92, 26)
+  page.ClearBtn:Hide()
+  page.ClearBtn:SetScript("OnClick", function() page.Search:SetText(""); page.Search:ClearFocus() end)
+
+  page.Toggle = W.Segmented(hd, { { "ALL", "All" }, { "RELEVANT", "Relevant" } }, function(v)
+    ns.DB.Set("feedFilter." .. key, v)
+    FeedPage.Sync(page, "reset")
+    updateTabCounts()
+  end)
+  page.Toggle:SetHeight(26)
+  page.Toggle:SetActive(mode(key))
+
+  page.Search = W.Search(hd, 260, 26, "Search items, senders, reasons...")
   page.Search:SetMaxLetters(80)
-  page.Search.Icon = page.Search:CreateTexture(nil, "OVERLAY")   -- magnifier inside the box (F4)
-  page.Search.Icon:SetSize(14, 14)
-  page.Search.Icon:SetPoint("LEFT", page.Search, "LEFT", 7, 0)
-  page.Search.Icon:SetTexture(W.TEX.search)
-  page.Search.Icon:SetVertexColor(C.textMuted[1], C.textMuted[2], C.textMuted[3], 1)
-  page.Search:SetTextInsets(28, 8, 0, 0)
-  if page.Search.Placeholder then
-    page.Search.Placeholder:ClearAllPoints()
-    page.Search.Placeholder:SetPoint("LEFT", page.Search, "LEFT", 28, 0)
-    page.Search.Placeholder:SetPoint("RIGHT", page.Search, "RIGHT", -8, 0)
-  end
-  page.Search:SetScript("OnEscapePressed", function(self) self:SetText(""); self:ClearFocus() end)
   page.Search:HookScript("OnTextChanged", function(self)
     local raw = self:GetText() or ""
     page.searchToken = (page.searchToken or 0) + 1
@@ -428,44 +451,53 @@ local function buildPage(container, key)
     end)
   end)
 
-  page.Toggle = W.Segmented(tb, { { "ALL", "All" }, { "RELEVANT", "Relevant" } }, function(v)
-    ns.DB.Set("feedFilter." .. key, v)
-    FeedPage.Sync(page, "reset")
-    updateTabCounts()
-  end)
-  page.Toggle:SetPoint("LEFT", page.Search, "RIGHT", 8, 0)
-  page.Toggle:SetActive(mode(key))
+  page.Showing = W.Text(hd, "caption", "", "RIGHT", "textMuted")
 
-  page.ClearBtn = W.Button(tb, "Clear filters", "normal", 92, 28)
-  page.ClearBtn:SetPoint("LEFT", page.Toggle, "RIGHT", 8, 0)
-  page.ClearBtn:Hide()
-  page.ClearBtn:SetScript("OnClick", function() page.Search:SetText(""); page.Search:ClearFocus() end)
+  -- Anchors depend on the page width: wide = one line (+ "Showing"); mid = one line; narrow = two tiers (nothing overlaps at 760 px).
+  function page.Layout(self)
+    local w = self:GetWidth() or 0
+    if w <= 0 then w = 1000 end
+    local tier = (w >= TIER_NARROW) and 1 or 2
+    local searchW = (w >= TIER_WIDE) and 300 or 260
+    local h = (tier == 1) and HEADER_H or HEADER_H2
+    if self.layoutKey == (tier .. ":" .. searchW .. ":" .. (self.ClearBtn:IsShown() and 1 or 0)) then return end
+    self.layoutKey = tier .. ":" .. searchW .. ":" .. (self.ClearBtn:IsShown() and 1 or 0)
+    self.Toolbar:SetHeight(h)
+    local top2 = -(HEADER_H + 4)
+    self.SnoozedButton:ClearAllPoints()
+    self.SnoozedButton:SetPoint("TOPRIGHT", self.Toolbar, "TOPRIGHT", 0, -9)
+    self.ClearBtn:ClearAllPoints()
+    self.ClearBtn:SetPoint("RIGHT", self.SnoozedButton, "LEFT", -8, 0)
+    local last = self.ClearBtn:IsShown() and self.ClearBtn or self.SnoozedButton
+    self.Search:SetWidth(searchW)
+    self.Toggle:ClearAllPoints()
+    self.Search:ClearAllPoints()
+    if tier == 1 then
+      self.Toggle:SetPoint("RIGHT", last, "LEFT", -8, 0)
+      self.Search:SetPoint("RIGHT", self.Toggle, "LEFT", -8, 0)
+    else
+      self.Search:SetPoint("TOPRIGHT", self.Toolbar, "TOPRIGHT", 0, top2)
+      self.Toggle:SetPoint("RIGHT", self.Search, "LEFT", -8, 0)
+    end
+    self.Showing:ClearAllPoints()
+    self.Showing:SetPoint("RIGHT", self.Search, "LEFT", -10, 0)
+    self.Showing:SetShown(w >= TIER_WIDE)
+  end
+  page:SetScript("OnSizeChanged", function(self) self.layoutKey = nil; self.Layout(self) end)
+  page.Layout(page)
 
-  page.SnoozedButton = W.Button(tb, "Snoozed senders (0)", "normal", 170, 28)
-  page.SnoozedButton:SetPoint("LEFT", page.ClearBtn, "RIGHT", 8, 0)
-  page.SnoozedButton:SetScript("OnClick", function()
-    local p = page.Popover
-    if p:IsShown() then p:Hide() else p:Show(); refreshPopover(page) end
-  end)
-  W.AttachTooltip(page.SnoozedButton, "Snoozed senders", "Senders you snoozed. Unsnooze one to see their listings again.")
-
-  page.Showing = W.Text(tb, "caption", "", "RIGHT", "textMuted")
-  page.Showing:SetPoint("RIGHT", tb, "RIGHT", -6, 0)
-
-  -- List card
-  local card = W.Card(page, def.heading)
-  card:SetPoint("TOPLEFT", tb, "BOTTOMLEFT", 0, -8)
+  -- List well: level 1 recessed inset holding the ScrollBox, hint strip, "N new" pill and empty state.
+  local card = W.Inset(page)
+  card:SetPoint("TOPLEFT", hd, "BOTTOMLEFT", 0, -8)
   card:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", 0, 0)
-  card.RightText = W.Text(card, "caption", "", "RIGHT", "textMuted")
-  card.RightText:SetPoint("TOPRIGHT", card, "TOPRIGHT", -14, -11)
   page.Card = card
 
   page.ScrollBox = CreateFrame("Frame", nil, card, "WowScrollBoxList")
   page.ScrollBar = CreateFrame("EventFrame", nil, card, "MinimalScrollBar")
-  page.ScrollBar:SetPoint("TOPRIGHT", card, "TOPRIGHT", -6, -34)
-  page.ScrollBar:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -6, 34)
-  page.ScrollBox:SetPoint("TOPLEFT", card, "TOPLEFT", 8, -32)
-  page.ScrollBox:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -22, 32)
+  page.ScrollBar:SetPoint("TOPRIGHT", card, "TOPRIGHT", -6, -8)
+  page.ScrollBar:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -6, 30)
+  page.ScrollBox:SetPoint("TOPLEFT", card, "TOPLEFT", 6, -6)
+  page.ScrollBox:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -22, 30)
 
   local view = CreateScrollBoxListLinearView(0, 0, 0, 0, FeedRow.SPACING)
   view:SetElementExtent(FeedRow.HEIGHT)
@@ -486,7 +518,7 @@ local function buildPage(container, key)
 
   -- "N new" pill
   page.NewPill = W.Button(card, "", "primary", 120, 22)
-  page.NewPill:SetPoint("TOP", card, "TOP", 0, -34)
+  page.NewPill:SetPoint("TOP", card, "TOP", 0, -12)
   page.NewPill:SetFrameLevel(card:GetFrameLevel() + 20)
   page.NewPill:Hide()
   page.NewPill:SetScript("OnClick", function() FeedPage.Sync(page, "flush") end)

@@ -50,6 +50,15 @@ function TradeChatPage.CounterToken(n)
   return "positive"
 end
 
+-- F5: the scrollback height is a whole multiple of the line height (>= one line) so the top visible line is
+-- never clipped. cardH = well height, top/bottom = insets inside the well.
+function TradeChatPage.SnapHeight(cardH, lineH, top, bottom)
+  local lh = tonumber(lineH) or 14
+  if lh < 1 then lh = 14 end
+  local avail = (tonumber(cardH) or 0) - (top or 0) - (bottom or 0)
+  return math.max(lh, math.floor(avail / lh) * lh)
+end
+
 function TradeChatPage.JumpLabel(n)
   return "Jump to latest (" .. (n > 99 and "99+" or tostring(n)) .. " new)"
 end
@@ -127,7 +136,7 @@ end
 
 local function updateCounts(p)
   local RB = ns.RawBuffer
-  p.Card.RightText:SetText(string.format("%d / %d lines buffered", RB.Count(), RB.Cap()))
+  p.Meta:SetText(string.format("%d / %d lines buffered", RB.Count(), RB.Cap()))
   if filterMode() == "TRADE_ONLY" then
     p.Hidden:SetText("chatter hidden: " .. RB.HiddenCount("TRADE_ONLY"))
     p.Hidden:Show()
@@ -168,7 +177,7 @@ local function refreshCompose(p)
   local can, why = Channel.CanSend()
   local fallback = Sender.GetMode() == "FALLBACK"
   p.Send:SetText(fallback and SEND_LABEL_FALLBACK or SEND_LABEL)
-  p.Send:SetWidth(fallback and 150 or 84)
+  p.Send:SetWidth(fallback and 150 or 116)
   local box = p.Box
   if can then
     setBoxEnabled(box, true)
@@ -263,49 +272,60 @@ local function buildPage(container)
   page = p
   p.newCount = 0
 
-  -- Toolbar
+  -- Level-0 page header row (no box): title + muted meta left; Show filter, channel status, "Session only" right.
   local tb = CreateFrame("Frame", nil, p)
-  tb:SetHeight(28)
+  tb:SetHeight(44)
   tb:SetPoint("TOPLEFT", p, "TOPLEFT", 0, 0)
   tb:SetPoint("TOPRIGHT", p, "TOPRIGHT", 0, 0)
   p.Toolbar = tb
 
-  local showLabel = W.Text(tb, "label", "Show", "LEFT", "textMuted")
-  showLabel:SetPoint("LEFT", tb, "LEFT", 4, 0)
+  p.Title = W.Text(tb, "title", "Trade Chat", "LEFT", "gold")
+  p.Title:SetPoint("TOPLEFT", tb, "TOPLEFT", 2, -4)
+  p.Meta = W.Text(tb, "caption", "", "LEFT", "textMuted")
+  p.Meta:SetPoint("TOPLEFT", p.Title, "BOTTOMLEFT", 0, -3)
+  p.Hidden = W.Text(tb, "caption", "", "LEFT", "textMuted")
+  p.Hidden:SetPoint("LEFT", p.Meta, "RIGHT", 10, 0)
+  p.Underline = tb:CreateTexture(nil, "ARTWORK")
+  p.Underline:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 0.85)
+  p.Underline:SetHeight(1.5)
+  p.Underline:SetPoint("BOTTOMLEFT", tb, "BOTTOMLEFT", 0, 0)
+  p.Underline:SetPoint("BOTTOMRIGHT", tb, "BOTTOMRIGHT", 0, 0)
+
+  local note = W.Text(tb, "caption", "Session only", "RIGHT", "textMuted")
+  note:SetPoint("RIGHT", tb, "RIGHT", -6, 4)
+  p.Status = W.Text(tb, "caption", "", "LEFT", "textMuted")
+  p.Status:SetWidth(150)
+  p.Status:SetWordWrap(false)
+  p.Status:SetPoint("RIGHT", note, "LEFT", -14, 0)
+  p.StatusDot = W.Dot(tb, 8)
+  p.StatusDot:SetPoint("RIGHT", p.Status, "LEFT", -6, 0)
+
   p.FilterSeg = W.Segmented(tb, { { "TRADE_ONLY", "Trade Only" }, { "ALL", "All" } }, function(key)
     if filterMode() == key then return end
     ns.DB.Set("tradeChat.filter", key)
     p.FilterSeg:SetActive(filterMode())
     render(p)
   end)
-  p.FilterSeg:SetPoint("LEFT", showLabel, "RIGHT", 8, 0)
+  p.FilterSeg:SetPoint("RIGHT", p.StatusDot, "LEFT", -18, 0)
   p.FilterSeg:SetActive(filterMode())
   for _, seg in ipairs(p.FilterSeg.segs) do
     W.AttachTooltip(seg, "Show", "Trade Only hides chatter. All shows every Trade line.")
   end
-  local prev = p.FilterSeg
+  local showLabel = W.Text(tb, "label", "Show", "RIGHT", "textMuted")
+  showLabel:SetPoint("RIGHT", p.FilterSeg, "LEFT", -8, 0)
 
-  p.Hidden = W.Text(tb, "caption", "", "LEFT", "textMuted")
-  p.Hidden:SetPoint("LEFT", prev, "RIGHT", 12, 0)
-
-  local note = W.Text(tb, "caption", "Session only", "RIGHT", "textMuted")
-  note:SetPoint("RIGHT", tb, "RIGHT", -6, 0)
-  p.Status = W.Text(tb, "caption", "", "LEFT", "textMuted")
-  p.Status:SetPoint("LEFT", tb, "CENTER", 60, 0)
-  p.StatusDot = W.Dot(tb, 8)
-  p.StatusDot:SetPoint("RIGHT", p.Status, "LEFT", -6, 0)
-
-  -- Stream card
-  local card = W.Card(p, "Trade Chat")
+  -- Scrollback well (level 1 inset); the compose block (hint, fail line, bar) sits below it.
+  local COMPOSE_H = 36
+  local WELL_BOTTOM = 72           -- compose bar 36 + fail/hint lines + gaps
+  local card = W.Inset(p)
   card:SetPoint("TOPLEFT", tb, "BOTTOMLEFT", 0, -8)
-  card:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", 0, 0)
-  card.RightText = W.Text(card, "caption", "", "RIGHT", "textMuted")
-  card.RightText:SetPoint("TOPRIGHT", card, "TOPRIGHT", -14, -11)
+  card:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", 0, WELL_BOTTOM)
   p.Card = card
 
+  local WELL_TOP, WELL_PAD = 6, 6
   local m = CreateFrame("ScrollingMessageFrame", nil, card)
-  m:SetPoint("TOPLEFT", card, "TOPLEFT", 8, -34)
-  m:SetPoint("TOPRIGHT", card, "TOPRIGHT", -22, -34)
+  m:SetPoint("TOPLEFT", card, "TOPLEFT", 8, -WELL_TOP)
+  m:SetPoint("TOPRIGHT", card, "TOPRIGHT", -22, -WELL_TOP)
   if _G.ChatFontNormal then m:SetFontObject(_G.ChatFontNormal) end
   m:SetJustifyH("LEFT")
   m:SetFading(false)
@@ -315,14 +335,21 @@ local function buildPage(container)
   m:EnableMouseWheel(true)
   p.Messages = m
 
-  -- F5: height must be a whole multiple of the line height so the top visible line is never clipped.
-  -- Slack lands at the bottom (above the jump/compose block). 34 = header inset, 92 = bottom block.
+  local bar = CreateFrame("EventFrame", nil, card, "MinimalScrollBar")
+  bar:SetPoint("TOPRIGHT", card, "TOPRIGHT", -6, -8)
+  bar:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -6, 8)
+  local su = rawget(_G, "ScrollUtil")
+  local okBar = false
+  if su and su.InitScrollingMessageFrameWithScrollBar then
+    okBar = pcall(su.InitScrollingMessageFrameWithScrollBar, m, bar)
+  end
+  if not okBar then bar:Hide() end
+  p.ScrollBar = bar
+
   local function snap()
     local _, fh = m:GetFont()
     local lh = math.ceil(fh or 14) + (m.GetSpacing and m:GetSpacing() or 0)
-    if lh < 1 then lh = 14 end
-    local avail = (card:GetHeight() or 0) - 34 - 92
-    m:SetHeight(math.max(lh, math.floor(avail / lh) * lh))
+    m:SetHeight(TradeChatPage.SnapHeight(card:GetHeight() or 0, lh, WELL_TOP, WELL_PAD))
   end
   card:HookScript("OnSizeChanged", snap)
   snap()
@@ -358,7 +385,7 @@ local function buildPage(container)
   end)
 
   -- Jump to latest
-  local jump = W.Button(card, "", "ready", 192, 26)
+  local jump = W.Button(card, "", "primary", 192, 26)
   jump:SetPoint("BOTTOM", m, "BOTTOM", 0, 6)
   jump:SetFrameLevel(m:GetFrameLevel() + 5)
   jump.Icon = jump:CreateTexture(nil, "OVERLAY")
@@ -375,35 +402,33 @@ local function buildPage(container)
   end)
   p.Jump = jump
 
-  -- Divider + hint + failure line
-  local rule = card:CreateTexture(nil, "ARTWORK")
-  rule:SetColorTexture(C.rule[1], C.rule[2], C.rule[3], 1)
-  rule:SetHeight(1)
-  rule:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 10, 76)
-  rule:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -10, 76)
-  p.Fail = W.Text(card, "caption", "", "LEFT", "negative")
-  p.Fail:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 12, 58)
+  -- Hint + failure line (below the well), then the compose bar.
+  p.Fail = W.Text(p, "caption", "", "LEFT", "negative")
+  p.Fail:SetPoint("BOTTOMLEFT", p, "BOTTOMLEFT", 4, COMPOSE_H + 22)
   p.Fail:Hide()
-  p.Hint = W.Text(card, "caption", HINT, "LEFT", "textMuted")
-  p.Hint:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 12, 44)
-  p.Hint:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -12, 44)
+  p.Hint = W.Text(p, "caption", HINT, "LEFT", "textMuted")
+  p.Hint:SetPoint("BOTTOMLEFT", p, "BOTTOMLEFT", 4, COMPOSE_H + 6)
+  p.Hint:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", -4, COMPOSE_H + 6)
   p.Hint:SetWordWrap(false)
 
-  -- Compose bar
-  p.ChannelLabel = W.Text(card, "heading", "Trade", "LEFT", "tradeChat")
-  p.ChannelLabel:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 12, 15)
-  p.ChannelLabel:SetWidth(50)
+  local chip = W.NewFrame(p)
+  chip:SetSize(58, COMPOSE_H)
+  chip:SetPoint("BOTTOMLEFT", p, "BOTTOMLEFT", 0, 0)
+  W.Paint(chip, "bg0", "rule")
+  p.ChannelLabel = W.Text(chip, "heading", "Trade", "CENTER", "tradeChat")
+  p.ChannelLabel:SetPoint("CENTER", chip, "CENTER", 0, 0)
+  p.Chip = chip
 
-  p.Send = W.Button(card, SEND_LABEL, "primary", 84, 28)
-  p.Send:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -8, 8)
-  p.Counter = W.Text(card, "caption", "0 / " .. MAX_VISIBLE, "RIGHT", "positive")
-  p.Counter:SetPoint("RIGHT", p.Send, "LEFT", -8, 0)
-  p.Counter:SetWidth(66)
+  p.Send = W.Button(p, SEND_LABEL, "primary", 116, COMPOSE_H)
+  p.Send:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", 0, 0)
 
-  local box = W.EditBox(card, 200, 28, "Message Trade...")
-  box:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 66, 8)
-  box:SetPoint("RIGHT", p.Counter, "LEFT", -8, 0)
-  box:SetHeight(28)
+  local box = W.EditBox(p, 200, COMPOSE_H, "Message Trade...")
+  box:SetPoint("BOTTOMLEFT", chip, "BOTTOMRIGHT", 6, 0)
+  box:SetPoint("BOTTOMRIGHT", p.Send, "BOTTOMLEFT", -6, 0)
+  box:SetHeight(COMPOSE_H)
+  box:SetTextInsets(8, 84, 0, 0)
+  p.Counter = W.Text(box, "caption", "0 / " .. MAX_VISIBLE, "RIGHT", "positive")
+  p.Counter:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", -8, 4)
   if box.SetVisibleTextByteLimit then box:SetVisibleTextByteLimit(MAX_VISIBLE) end   -- R9
   if box.SetMaxBytes then box:SetMaxBytes(1280) end
   if box.SetAltArrowKeyMode then box:SetAltArrowKeyMode(false) end
@@ -416,7 +441,7 @@ local function buildPage(container)
     if text then self:SetText(text); self:SetCursorPosition(#text) end
   end)
   box:HookScript("OnTextChanged", function() updateCounter(p) end)
-  W.AttachTooltip(p.Counter, "Visible characters", "A link counts as its shown name.")
+  W.AttachTooltip(box, "Visible characters", "A link counts as its shown name.")
   p.Box = box
   composeBox = box
 
