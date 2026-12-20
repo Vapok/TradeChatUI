@@ -16,7 +16,7 @@ local GOLD = { 0.91, 0.73, 0.23, 1 }          -- #E8B93A
 
 ----------------------------------------------------------------------
 -- 3.1 Guards. W.NewGuards(probes) builds a cached guard set; probes are injectable for headless tests:
---   probes.template(name) -> bool, probes.atlas(name) -> bool, probes.create(kind, parent, template) -> frame
+--   probes.template(name) -> bool, probes.atlas(name) -> bool, probes.create(kind, name, parent, template) -> frame (real CreateFrame signature)
 -- Each name is probed at most once per guard set.
 ----------------------------------------------------------------------
 function W.NewGuards(probes)
@@ -81,7 +81,7 @@ function W.NewGuards(probes)
   function G.FromTemplate(kind, parent, template)
     if not G.HasTemplate(template) then return nil end
     local create = probes.create or CreateFrame
-    local ok, f = pcall(create, kind, parent, template)
+    local ok, f = pcall(create, kind, nil, parent, template)
     if ok then return f end
     return nil
   end
@@ -137,15 +137,25 @@ end
 -- 3.2 Wells and floating panels
 ----------------------------------------------------------------------
 -- Recessed well. Native inset template (Marble Bg + inset NineSlice) or a flat backdrop fallback.
+W.INSET_BG_TINT = { 0.80, 0.72, 0.62 }   -- AD-06 3.1: warm, keeps the marble grain visible
+
 function W.Inset(parent)
+  local T = W.INSET_BG_TINT
   local f = W.FromTemplate("Frame", parent, "InsetFrameTemplate")
   if f then
     f.isNativeInset = true
-    if f.Bg and f.Bg.SetVertexColor then f.Bg:SetVertexColor(0.42, 0.37, 0.32) end
+    if f.Bg and f.Bg.SetVertexColor then f.Bg:SetVertexColor(T[1], T[2], T[3]) end
     return f
   end
   f = CreateFrame("Frame", nil, parent, "BackdropTemplate")
-  flatBackdrop(f, colorOf("bg0", { 0.07, 0.05, 0.035, 1 }), { 0.012, 0.008, 0.004, 1 })
+  f.isNativeInset = false
+  if applyBackdrop(f, {
+    bgFile = "Interface\\FrameGeneral\\UI-Background-Marble", tile = true, tileSize = 256,
+    edgeFile = WHITE, edgeSize = 1,
+  }) then
+    f:SetBackdropColor(T[1], T[2], T[3], 1)
+    f:SetBackdropBorderColor(0.012, 0.008, 0.004, 1)
+  end
   local lip = f:CreateTexture(nil, "BORDER")
   lip:SetColorTexture(0.79, 0.65, 0.35, 0.30)
   lip:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 1, 1)
@@ -300,16 +310,24 @@ end
 ----------------------------------------------------------------------
 function W.Slider(parent, minV, maxV, step, width)
   local s = W.FromTemplate("Slider", parent, "MinimalSliderTemplate")
-  if not s then
+  if s then
+    s.sliderArt = "native"
+  else
     s = CreateFrame("Slider", nil, parent, "BackdropTemplate")
     s:SetOrientation("HORIZONTAL")
-    s:SetHeight(16)
-    flatBackdrop(s, colorOf("bg0", { 0.07, 0.05, 0.035, 1 }), { 0.35, 0.28, 0.19, 1 })
-    local thumb = s:CreateTexture(nil, "OVERLAY")
-    thumb:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 1)
-    thumb:SetSize(10, 18)
-    s:SetThumbTexture(thumb)
+    s:SetHeight(17)
+    -- classic 8x8 Blizzard slider art; no flat colour
+    applyBackdrop(s, {
+      bgFile = "Interface\\Buttons\\UI-SliderBar-Background",
+      edgeFile = "Interface\\Buttons\\UI-SliderBar-Border",
+      tile = true, tileEdge = true, tileSize = 8, edgeSize = 8,
+      insets = { left = 3, right = 3, top = 6, bottom = 6 },
+    })
+    s:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
+    local thumb = s.GetThumbTexture and s:GetThumbTexture()
+    if thumb and thumb.SetSize then thumb:SetSize(32, 32) end
     s.isFallback = true
+    s.sliderArt = "classic"
   end
   s:SetMinMaxValues(minV or 0, maxV or 1)
   s:SetValueStep(step or 1)
@@ -352,12 +370,15 @@ function W.RowArt(row, opts)
   hover:Hide()
   art.Hover = hover
 
-  local div = row:CreateTexture(nil, "BORDER")
-  div:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, 0)
-  div:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, 0)
-  div:SetHeight(1)
-  div:SetTexture("Interface\\Common\\UI-TooltipDivider-Transparent")
-  art.Divider = div
+  if opts.divider ~= false then
+    local tq = colorOf("trimQuiet", { 0.55, 0.45, 0.30, 1 })
+    local div = row:CreateTexture(nil, "BORDER")
+    div:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 8, 0)
+    div:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -12, 0)
+    div:SetHeight(1)
+    div:SetColorTexture(tq[1], tq[2], tq[3], 0.35)
+    art.Divider = div
+  end
 
   function art.SetHover(on) hover:SetShown(on and true or false) end
   function art.SetMatch(on)
@@ -403,7 +424,7 @@ end
 ----------------------------------------------------------------------
 W.BUTTON_KINDS = {
   primary = {
-    tint = { 1, 1, 1 }, ring = true, ringColor = { 0.91, 0.73, 0.23, 1 },   -- G-2A (ring = false for G-2B)
+    tint = { 1, 1, 1 }, ring = false,   -- D24: no gold ring on any kind
     normalFont = "GameFontNormal", highlightFont = "GameFontHighlight", disabledFont = "GameFontDisable",
   },
   secondary = {
