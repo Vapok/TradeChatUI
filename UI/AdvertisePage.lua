@@ -19,6 +19,7 @@ local MIDDOT = "\194\183"
 local SEARCH_DEBOUNCE = 0.15
 local DIFF_TOKEN = { [0] = "diffOptimal", [1] = "diffMedium", [2] = "diffEasy", [3] = "diffTrivial" }
 local DIFF_NAME = { [0] = "Orange", [1] = "Yellow", [2] = "Green", [3] = "Grey" }
+local LEGEND_NAME = { [0] = "Optimal", [1] = "Medium", [2] = "Easy", [3] = "Trivial" }
 local HYPERLINK_KINDS = { item = true, spell = true, enchant = true, quest = true, talent = true, achievement = true, currency = true }
 
 local CLEAR = { 0, 0, 0, 0 }
@@ -411,18 +412,27 @@ local function sizeSlotIcon(icon, slot, size)
   slot:SetSize(size + 8, size + 8)
 end
 
--- Option C capsule: count, or an em dash while unscanned (and "0" for an empty scanned source).
+-- Option C capsule model: real count (99+ via W.CountBadge), em dash while unscanned, "0" for an empty scanned source.
+function AdvertisePage.ChipBadgeModel(entry, active)
+  if not entry.scanned then
+    return { count = 1, textOverride = EMDASH, active = active and true or false, unseen = false }
+  end
+  local n = tonumber(entry.count) or 0
+  if n <= 0 then
+    return { count = 1, textOverride = "0", active = active and true or false, unseen = false }
+  end
+  return { count = n, textOverride = nil, active = active and true or false, unseen = active and true or false }
+end
+
 local function paintChipBadge(chip, e)
   local b = chip.Badge
-  b:SetCount(1, false, e.key == sourceKey)
-  if not e.scanned then
-    b.Text:SetText(EMDASH)
-  elseif (e.count or 0) <= 0 then
-    b.Text:SetText("0")
-  else
-    return
+  local m = AdvertisePage.ChipBadgeModel(e, e.key == sourceKey)
+  b:SetCount(m.count, m.unseen)
+  b:SetActiveTab(m.active)
+  if m.textOverride then
+    b.Text:SetText(m.textOverride)
+    b:SetWidth(W.CountWidth(b.Text:GetStringWidth() or 0))
   end
-  b:SetWidth(W.CountWidth(b.Text:GetStringWidth() or 0))
 end
 
 local function selectSource(p, key)
@@ -861,14 +871,14 @@ local function buildBrowser(p)
   foot.Line:SetHeight(1)
   foot.Line:SetPoint("TOPLEFT", foot, "TOPLEFT", 0, 0)
   foot.Line:SetPoint("TOPRIGHT", foot, "TOPRIGHT", 0, 0)
-  local lead = W.Text(foot, "meta", "Difficulty", "LEFT", "textMuted")
+  local lead = W.Text(foot, "meta", "Skill-up:", "LEFT", "textMuted")
   lead:SetPoint("LEFT", foot, "LEFT", 2, -1)
   local prev = lead
   for d = 0, 3 do
     local dot = W.Dot(foot, 9)
     dot:SetToken(DIFF_TOKEN[d])
     dot:SetPoint("LEFT", prev, "RIGHT", d == 0 and 10 or 12, 0)
-    local lbl = W.Text(foot, "meta", DIFF_NAME[d], "LEFT", "textMuted")
+    local lbl = W.Text(foot, "meta", LEGEND_NAME[d], "LEFT", "textMuted")
     lbl:SetPoint("LEFT", dot, "RIGHT", 4, 0)
     prev = lbl
   end

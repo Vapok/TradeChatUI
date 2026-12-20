@@ -339,9 +339,11 @@ local function buildPage(container)
   bar:SetPoint("TOPRIGHT", card, "TOPRIGHT", -6, -8)
   bar:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -6, 8)
   local su = rawget(_G, "ScrollUtil")
+  local okBar = false
   if su and su.InitScrollingMessageFrameWithScrollBar then
-    pcall(su.InitScrollingMessageFrameWithScrollBar, m, bar)
+    okBar = pcall(su.InitScrollingMessageFrameWithScrollBar, m, bar)
   end
+  if not okBar then bar:Hide() end
   p.ScrollBar = bar
 
   local function snap()
