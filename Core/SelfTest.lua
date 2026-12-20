@@ -275,6 +275,10 @@ local PROBE_TEMPLATES = {
   "PortraitFrameTemplate", "InsetFrameTemplate", "UIPanelCloseButton", "MinimalSliderTemplate",
   "MinimalScrollBar", "WowScrollBoxList", "WowStyle1DropdownTemplate",
 }
+local BUILD_PROBES = {
+  { "Frame", "InsetFrameTemplate" }, { "Slider", "MinimalSliderTemplate" },
+  { "EventFrame", "MinimalScrollBar" }, { "Button", "UIPanelCloseButton" },
+}
 local PROBE_ATLASES = {
   "RedButton-Exit", "common-search-border-left", "common-search-border-middle", "common-search-border-right",
   "common-search-magnifyingglass", "common-search-clearbutton", "Minimal_SliderBar_Left",
@@ -327,6 +331,25 @@ function SelfTest.NativeProbes()
   end
   for _, n in ipairs(PROBE_TEMPLATES) do
     add("template", n, guard(W and W.HasTemplate, n))
+  end
+  -- Build probes (AD-06 3.9): actually construct, then discard, a frame through W.FromTemplate.
+  if W and W.FromTemplate and rawget(_G, "UIParent") then
+    for _, spec in ipairs(BUILD_PROBES) do
+      local okB, fr = pcall(W.FromTemplate, spec[1], _G.UIParent, spec[2])
+      local built = okB and fr ~= nil
+      if built then
+        pcall(fr.Hide, fr)
+        pcall(fr.ClearAllPoints, fr)
+      end
+      local present = guard(W.HasTemplate, spec[2])
+      if present == false then built = nil end    -- template really missing: not a build bug
+      total = total + 1
+      local word = "n/a"
+      if present == false then word = "fallback"; bad = bad + 1
+      elseif built then word = "OK"; ok = ok + 1
+      else word = "FAILED"; bad = bad + 1 end
+      out[#out + 1] = ("native build %s: %s"):format(spec[2], word)
+    end
   end
   for _, n in ipairs(PROBE_ATLASES) do
     add("atlas", n, guard(W and W.HasAtlas, n))

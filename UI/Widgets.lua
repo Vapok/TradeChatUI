@@ -213,7 +213,7 @@ end
 -- Kinds: primary | secondary | destructive | icon (aliases: normal, danger, ready; see W.ButtonStyle).
 ----------------------------------------------------------------------
 local PANEL_ART = "Interface\\Buttons\\UI-Panel-Button-"
-local RING_PX = 2
+local RING_PX = 1   -- D24: the only ring left is the 1 px posted/blocked state cue
 
 local function ringEdges(b)
   local r = {}
@@ -231,7 +231,7 @@ local function setRing(b, shown, color)
   if not ring then return end
   for _, t in pairs(ring) do
     if shown then
-      t:SetVertexColor(color[1], color[2], color[3], color[4] or 1)
+      t:SetVertexColor(color[1], color[2], color[3], 0.55)
       t:Show()
     else
       t:Hide()
@@ -250,8 +250,8 @@ local function applyButtonState(b)
     t:SetTexture(PANEL_ART .. state)
     t:SetVertexColor(tint[1], tint[2], tint[3], 1)
   end
-  local ringColor = b.ringColor or def.ringColor or C.trim
-  setRing(b, enabled and def.ring and b.ringOn ~= false, ringColor)
+  local ringColor = b.ringColor or C.positive
+  setRing(b, enabled and b.ringOn == true, ringColor)   -- D24/AD-06 3.2: never a default gold ring
   if b.Icon then
     local c
     if not enabled then c = C.textDisabled
@@ -388,11 +388,11 @@ end
 ----------------------------------------------------------------------
 -- Edit box: bg0 recess, dark edge; focus = warm 2 px gold ring (AD-05 3.5), HookScript-safe
 ----------------------------------------------------------------------
-local FOCUS_RING = { 0.788, 0.635, 0.227, 1 }   -- #C9A23A
+local FOCUS_RING = { 0.788, 0.635, 0.227, 0.6 }   -- #C9A23A, soft (AD-06 3.4)
 
 local function focusRing(owner, px)
   local r = {}
-  local function tex() local t = owner:CreateTexture(nil, "OVERLAY"); t:SetTexture(FLAT); t:SetVertexColor(unpack(FOCUS_RING)); t:Hide(); return t end
+  local function tex() local t = owner:CreateTexture(nil, "OVERLAY"); t:SetTexture(FLAT); t:SetVertexColor(FOCUS_RING[1], FOCUS_RING[2], FOCUS_RING[3], FOCUS_RING[4]); t:Hide(); return t end
   r.t = tex(); r.t:SetPoint("TOPLEFT"); r.t:SetPoint("TOPRIGHT"); r.t:SetHeight(px)
   r.b = tex(); r.b:SetPoint("BOTTOMLEFT"); r.b:SetPoint("BOTTOMRIGHT"); r.b:SetHeight(px)
   r.l = tex(); r.l:SetPoint("TOPLEFT"); r.l:SetPoint("BOTTOMLEFT"); r.l:SetWidth(px)
@@ -402,15 +402,45 @@ local function focusRing(owner, px)
 end
 W.FocusRing = focusRing   -- shared with wells (composer, C69)
 
+-- Recessed art shared look with W.Search: common-search-border 3-slice (8 px caps) when all atlases exist,
+-- else a bg0 fill with a visible bronze 1 px edge (never a near-black hole).
+local function recessArt(e)
+  local has = W.HasAtlas
+  if has and has("common-search-border-left") and has("common-search-border-middle")
+    and has("common-search-border-right") then
+    local l = e:CreateTexture(nil, "BACKGROUND")
+    l:SetAtlas("common-search-border-left"); l:SetPoint("TOPLEFT"); l:SetPoint("BOTTOMLEFT"); l:SetWidth(8)
+    local r = e:CreateTexture(nil, "BACKGROUND")
+    r:SetAtlas("common-search-border-right"); r:SetPoint("TOPRIGHT"); r:SetPoint("BOTTOMRIGHT"); r:SetWidth(8)
+    local m = e:CreateTexture(nil, "BACKGROUND")
+    m:SetAtlas("common-search-border-middle")
+    m:SetPoint("TOPLEFT", l, "TOPRIGHT"); m:SetPoint("BOTTOMRIGHT", r, "BOTTOMLEFT")
+    e.Art = { l, m, r }
+    return
+  end
+  local fill = e:CreateTexture(nil, "BACKGROUND")
+  fill:SetAllPoints()
+  fill:SetColorTexture(C.bg0[1], C.bg0[2], C.bg0[3], 1)
+  local ec = C.line
+  e.EdgeColor = { ec[1], ec[2], ec[3], 1 }
+  local function edge() local t = e:CreateTexture(nil, "BORDER"); t:SetColorTexture(ec[1], ec[2], ec[3], 1); return t end
+  local t = edge(); t:SetPoint("TOPLEFT"); t:SetPoint("TOPRIGHT"); t:SetHeight(1)
+  local b = edge(); b:SetPoint("BOTTOMLEFT"); b:SetPoint("BOTTOMRIGHT"); b:SetHeight(1)
+  local l = edge(); l:SetPoint("TOPLEFT"); l:SetPoint("BOTTOMLEFT"); l:SetWidth(1)
+  local r = edge(); r:SetPoint("TOPRIGHT"); r:SetPoint("BOTTOMRIGHT"); r:SetWidth(1)
+  e.Art = { fill }
+  e.Edge = { t, b, l, r }
+end
+
 function W.EditBox(parent, width, height, placeholder)
-  local e = CreateFrame("EditBox", nil, parent, "BackdropTemplate")
+  local e = CreateFrame("EditBox", nil, parent)
   e:SetSize(width or 200, height or 28)
   e:SetAutoFocus(false)
   e:SetTextInsets(8, 8, 0, 0)
   local fo = _G[FONT.body]
   if fo then e:SetFontObject(fo) end
-  W.Paint(e, "bg0", { 0.012, 0.008, 0.004, 1 })
-  e.Focus = focusRing(e, 2)
+  recessArt(e)
+  e.Focus = focusRing(e, 1)
   if placeholder then
     e.Placeholder = W.Text(e, "body", placeholder, "LEFT", "textDisabled")
     e.Placeholder:SetPoint("LEFT", e, "LEFT", 8, 0)
@@ -595,37 +625,91 @@ function Tooltip:Close()
 end
 
 ----------------------------------------------------------------------
--- Pill: tinted fill (14%), 1px border (85%), coloured text + leading dot. :Set(text, colorTokenOrArray)
+-- Rounded capsule (AD-06 3.5): shared 3-slice from tcui-countpill / tcui-countpill-rim (cap = h / 2).
+-- Returns { Fill = {l,m,r}, Rim = {l,m,r}, ok }; ok == false -> the art is missing (caller falls back).
 ----------------------------------------------------------------------
-function W.Pill(parent, height)
+local function slice(tex, path, u0, u1)
+  local ok = tex:SetTexture(path)
+  tex:SetTexCoord(u0, u1, 0, 1)
+  return ok ~= false   -- nil (older clients) is treated as loaded; only an explicit false means missing
+end
+
+local function capsule(frame, h)
+  local cap = (h or 16) / 2
+  local function trio(layer, path)
+    local l = frame:CreateTexture(nil, layer)
+    l:SetPoint("TOPLEFT"); l:SetPoint("BOTTOMLEFT"); l:SetWidth(cap)
+    local r = frame:CreateTexture(nil, layer)
+    r:SetPoint("TOPRIGHT"); r:SetPoint("BOTTOMRIGHT"); r:SetWidth(cap)
+    local m = frame:CreateTexture(nil, layer)
+    m:SetPoint("TOPLEFT", l, "TOPRIGHT"); m:SetPoint("BOTTOMRIGHT", r, "BOTTOMLEFT")
+    local ok = slice(l, path, 0, 0.25)
+    ok = slice(m, path, 0.25, 0.75) and ok
+    ok = slice(r, path, 0.75, 1) and ok
+    return { l, m, r }, ok
+  end
+  local fill, fillOk = trio("BACKGROUND", W.TEX.countPill)
+  local rim, rimOk = trio("ARTWORK", W.TEX.countPillRim)
+  return { Fill = fill, Rim = rim, ok = (fillOk and rimOk) and true or false }
+end
+W.Capsule = capsule
+
+local function tintSet(set, c, a)
+  for _, t in ipairs(set) do t:SetVertexColor(c[1], c[2], c[3], a or c[4] or 1) end
+end
+
+-- Soft rounded pill. :Set(text, fillRGBA, rimRGB, textRGB); width = max(h*2, ceil(textW + 14)).
+function W.SoftPill(parent, height)
+  local h = height or 16
   local p = W.NewFrame(parent)
-  p:SetHeight(height or 17)
-  p.Dot = p:CreateTexture(nil, "ARTWORK")
-  p.Dot:SetSize(6, 6)
-  p.Dot:SetPoint("LEFT", p, "LEFT", 6, 0)
-  p.Label = W.Text(p, "caption", "", "LEFT")
-  p.Label:SetPoint("LEFT", p.Dot, "RIGHT", 4, 0)
+  p:SetHeight(h)
+  local cap = capsule(p, h)
+  p.Fill, p.Rim, p.capsuleOk = cap.Fill, cap.Rim, cap.ok
+  if not cap.ok then
+    for _, t in ipairs(p.Fill) do t:Hide() end
+    for _, t in ipairs(p.Rim) do t:Hide() end
+  end
+  p.Label = W.Text(p, "caption", "", "CENTER")
+  p.Label:SetPoint("CENTER", p, "CENTER", 0, 0)
+  function p:Set(text, fill, rim, textc)
+    fill = fill or C.bg0
+    rim = rim or C.textMuted
+    textc = textc or C.text
+    self.Label:SetText(text or "")
+    self.Label:SetTextColor(textc[1], textc[2], textc[3], 1)
+    if self.capsuleOk then
+      tintSet(self.Fill, fill)
+      tintSet(self.Rim, rim, 1)
+    else
+      W.Paint(self, C.bg0, { rim[1], rim[2], rim[3], 0.6 })   -- Option A fallback: quiet 1 px edge, never neon
+    end
+    self:SetWidth(math.max(h * 2, math.ceil((self.Label:GetStringWidth() or 0) + 14)))
+  end
+  return p
+end
+W.RoundedPill = W.SoftPill
+
+-- Reason tag (e.g. "Your Profession"): tinted fill 16%, rim 90%, coloured text; no leading dot. :Set(text, token|array)
+function W.Pill(parent, height)
+  local p = W.SoftPill(parent, height or 16)
+  local softSet = p.Set
   function p:Set(text, color)
     local c = type(color) == "string" and C[color] or color or C.textMuted
-    self.Label:SetText(text or "")
-    self.Label:SetTextColor(c[1], c[2], c[3], 1)
-    self.Dot:SetColorTexture(c[1], c[2], c[3], 1)
-    W.Paint(self, { c[1], c[2], c[3], 0.14 }, { c[1], c[2], c[3], 0.85 })
-    self:SetWidth(self.Label:GetStringWidth() + 26)
+    softSet(self, text, { c[1], c[2], c[3], 0.16 }, { c[1], c[2], c[3], 0.9 }, c)
   end
   return p
 end
 
--- Solid intent badge (WTB / WTS / LF / LFW), dark text
+-- Solid-ish intent badge (WTB / WTS / LF / LFW): soft pill, intent fill 85%, dark text, fixed width 38.
 function W.IntentBadge(parent)
-  local b = W.NewFrame(parent)
-  b:SetSize(38, 17)
-  b.Label = W.Text(b, "caption", "", "CENTER", "badgeText")
-  b.Label:SetAllPoints()
+  local b = W.SoftPill(parent, 16)
+  b:SetWidth(38)
+  local softSet = b.Set
   function b:Set(intent)
     local c = W.IntentColor(intent)
-    self.Label:SetText(intent or "")
-    W.Paint(self, c, c)
+    local rim = { math.min(1, c[1] * 1.15), math.min(1, c[2] * 1.15), math.min(1, c[3] * 1.15) }
+    softSet(self, intent or "", { c[1], c[2], c[3], 0.85 }, rim, C.badgeText)
+    self:SetWidth(38)
   end
   return b
 end
@@ -758,40 +842,20 @@ function W.CountWidth(textW)
   return math.max(PILL_MINW, math.ceil((tonumber(textW) or 0) + PILL_PAD))
 end
 
-local function slice(tex, path, u0, u1)
-  local ok = tex:SetTexture(path)
-  tex:SetTexCoord(u0, u1, 0, 1)
-  return ok ~= false   -- nil (older clients) is treated as loaded; only an explicit false means missing
-end
-
 function W.CountBadge(parent)
   local b = CreateFrame("Frame", nil, parent)
   b:SetHeight(PILL_H)
   b:SetFrameLevel(parent:GetFrameLevel() + 3)
   b:EnableMouse(false)
 
-  local function trio(layer, path)
-    local l = b:CreateTexture(nil, layer)
-    l:SetPoint("TOPLEFT"); l:SetPoint("BOTTOMLEFT"); l:SetWidth(PILL_CAP)
-    local r = b:CreateTexture(nil, layer)
-    r:SetPoint("TOPRIGHT"); r:SetPoint("BOTTOMRIGHT"); r:SetWidth(PILL_CAP)
-    local m = b:CreateTexture(nil, layer)
-    m:SetPoint("TOPLEFT", l, "TOPRIGHT"); m:SetPoint("BOTTOMRIGHT", r, "BOTTOMLEFT")
-    local ok = slice(l, path, 0, 0.25)
-    ok = slice(m, path, 0.25, 0.75) and ok
-    ok = slice(r, path, 0.75, 1) and ok
-    return { l, m, r }, ok
-  end
-
   b.Text = b:CreateFontString(nil, "OVERLAY")
   W.SetFontRole(b.Text, "badge")
   b.count, b.emphasized, b.active = 0, false, false
   b.inline = (BADGE_STYLE ~= "capsule")
   if not b.inline then
-    local fillOk, rimOk
-    b.Fill, fillOk = trio("BACKGROUND", W.TEX.countPill)
-    b.Rim, rimOk = trio("ARTWORK", W.TEX.countPillRim)
-    if not (fillOk and rimOk) then
+    local cap = capsule(b, PILL_H)
+    b.Fill, b.Rim = cap.Fill, cap.Rim
+    if not cap.ok then
       for _, t in ipairs(b.Fill) do t:Hide() end
       for _, t in ipairs(b.Rim) do t:Hide() end
       b.inline = true   -- Option A fallback: no box, ever a square
@@ -850,24 +914,26 @@ end
 function W.Segmented(parent, items, onSelect)
   local f = W.NewFrame(parent)
   f:SetHeight(28)
-  W.Paint(f, "bg0", "line")
+  W.Paint(f, "bg0", { C.line[1], C.line[2], C.line[3], 0.6 })   -- one quiet outer edge
   f.segs, f.byKey, f.activeKey = {}, {}, nil
 
-  -- UX 13.5: active = gold-lit (8A6A22 -> 3B2A0D, E8B93A ring, words FFF1B8); idle = dark recess, words B8962E.
-  local LIT_TOP, LIT_BOT, LIT_RING = rgb("8A6A22"), rgb("3B2A0D"), rgb("E8B93A")
+  -- AD-06 3.3: active = warm lit fill (8A6A22 -> 3B2A0D) + soft 2 px gold underline, NO box edge; words FFF1B8.
+  -- Idle = dark recess, transparent edge, words B8962E.
+  local LIT_TOP, LIT_BOT = rgb("8A6A22"), rgb("3B2A0D")
+  local NO_EDGE = { 0, 0, 0, 0 }
   local function paint(seg)
     local active = (f.activeKey == seg.key)
     if active then
-      W.Paint(seg, LIT_BOT, LIT_RING)
+      W.Paint(seg, LIT_BOT, NO_EDGE)
       seg.Lit:Show()
       seg.Label:SetTextColor(1, 0.945, 0.722, 1)
     else
       seg.Lit:Hide()
       if seg.hover then
-        W.Paint(seg, "bg0", "trimQuiet")
+        W.Paint(seg, "bg0", { C.trimQuiet[1], C.trimQuiet[2], C.trimQuiet[3], 0.5 })
         W.SetColor(seg.Label, "text")
       else
-        W.Paint(seg, "bg0", "line")
+        W.Paint(seg, "bg0", NO_EDGE)
         seg.Label:SetTextColor(0.722, 0.588, 0.18, 1)
       end
     end
@@ -902,10 +968,10 @@ function W.Segmented(parent, items, onSelect)
     end
     seg.Lit:Hide()
     seg.Underline = seg:CreateTexture(nil, "OVERLAY")
-    seg.Underline:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 1)
+    seg.Underline:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 0.85)
     seg.Underline:SetHeight(2)
-    seg.Underline:SetPoint("BOTTOMLEFT", seg, "BOTTOMLEFT", 1, 1)
-    seg.Underline:SetPoint("BOTTOMRIGHT", seg, "BOTTOMRIGHT", -1, 1)
+    seg.Underline:SetPoint("BOTTOMLEFT", seg, "BOTTOMLEFT", 6, 1)
+    seg.Underline:SetPoint("BOTTOMRIGHT", seg, "BOTTOMRIGHT", -6, 1)
     seg.Underline:Hide()
     seg:SetScript("OnEnter", function(self) self.hover = true; paint(self) end)
     seg:SetScript("OnLeave", function(self) self.hover = false; paint(self) end)
