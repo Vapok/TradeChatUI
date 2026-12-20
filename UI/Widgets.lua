@@ -1,4 +1,4 @@
--- UI/Widgets.lua: "Treasurer's Ledger" widget kit (AD-01 §7.1, UX §1).
+-- UI/Widgets.lua: "Treasurer's Ledger" widget kit (AD-01 sec 7.1, UX sec 1).
 -- Palette/chrome pattern ported from CommunityDKPForever (AD-16.4): gold NineSlice window, gold-trim cards,
 -- medallion overhang. All backdrops go through BackdropTemplate frames; fonts are font OBJECTS only (never SetFont).
 local addonName, ns = ...
@@ -10,7 +10,7 @@ local CreateFrame = CreateFrame
 local unpack = unpack
 
 ----------------------------------------------------------------------
--- Palette (UX §1.3). Each token = { r, g, b, a }.
+-- Palette (UX sec 1.3). Each token = { r, g, b, a }.
 ----------------------------------------------------------------------
 local function rgb(hex, a)
   local r = tonumber(hex:sub(1, 2), 16) / 255
@@ -29,13 +29,13 @@ local HEX = {
   reasonKnownRecipe = "6CCB5F", reasonClassService = "B58CE8", reasonBagItem = "6CB4E8",
   reasonWatchlist = "FFD100", reasonUnlearned = "F0A23B", reasonMat = "D2B07A", reasonClassItem = "8FD0FF",
   tradeChat = "FFC0C0",
-  -- AD-02 §5.1 / UX §10.13 additions (tabs, count badges, opaque tooltip)
+  -- AD-02 sec 5.1 / UX sec 10.13 additions (tabs, count badges, opaque tooltip)
   tabActTop = "7A5C1E", tabActMid = "5A4318", tabActBot = "3A2C16",
   tabInTop = "2A2013", tabInBot = "150F09", tabRimIn = "5A4731",
   bevel = "F3D98A", labelActive = "FFF1CC",
   badgeBgA = "120C05", badgeBgI = "120A05", badgeTextA = "FFE27A",
   tipBg = "0B0806",
-  -- AD-03 §3.3 additions (match highlight, difficulty colours)
+  -- AD-03 sec 3.3 additions (match highlight, difficulty colours)
   matchTint = "2B2110", matchHover = "3A2C14",
   diffOptimal = "FF8040", diffMedium = "FFD100", diffEasy = "6CCB5F", diffTrivial = "9D9D9D",
 }
@@ -67,25 +67,37 @@ function W.ReasonColor(kind)
 end
 
 ----------------------------------------------------------------------
--- Fonts: font OBJECT roles (UX §1.4). Never SetFont.
+-- Fonts: font OBJECT roles (UX sec 1.4). Never SetFont.
 ----------------------------------------------------------------------
 local FONT = {
-  title = "GameFontNormalLarge",
-  heading = "GameFontNormal",
-  body = "GameFontHighlight",
+  -- legacy roles (unchanged)
   caption = "GameFontHighlightSmall",
   label = "GameFontNormalSmall",
   readout = "GameFontNormalHuge",
   badge = "NumberFontNormal",   -- bold outlined digits; falls back to GameFontNormal (font OBJECT only, never SetFont)
+  -- AD-05 3.15 type scale
+  title = "GameFontNormalLarge",
+  pageTitle = "GameFontNormalLarge",
+  region = "GameFontNormalLarge",
+  heading = "GameFontNormal",
+  body = "GameFontHighlight",
+  meta = "GameFontHighlightSmall",
+  micro = "GameFontNormalSmall",
+  statValue = "GameFontNormalLarge",
+  statusTitle = "GameFontHighlightLarge",
+  disabled = "GameFontDisable",
 }
+-- Font-object fallbacks when the primary object is missing on a client.
+local FONT_FALLBACK = { badge = "GameFontNormal", statusTitle = "GameFontNormalLarge" }
 W.FONT = FONT
 
--- Glyph textures (AD-02 §1 / §5.1). Path has no extension.
+-- Glyph textures (AD-02 sec 1 / sec 5.1). Path has no extension.
 local TEX_PATH = "Interface\\AddOns\\TradeChatUI\\Media\\Textures\\"
 W.TEX = {
   check = TEX_PATH .. "tcui-check", close = TEX_PATH .. "tcui-close", search = TEX_PATH .. "tcui-search",
   changelog = TEX_PATH .. "tcui-changelog", gear = TEX_PATH .. "tcui-gear", pip = TEX_PATH .. "tcui-pip",
   medallion = TEX_PATH .. "tcui-medallion",
+  countPill = TEX_PATH .. "tcui-countpill", countPillRim = TEX_PATH .. "tcui-countpill-rim",
 }
 
 -- Inline |T..|t glyph, tinted. Colour = token string, a {r,g,b} array, or r,g,b numbers (0..1).
@@ -103,7 +115,7 @@ end
 function W.SetFontRole(fs, role)
   local name = FONT[role] or FONT.body
   local obj = _G[name]
-  if not obj and role == "badge" then obj = _G.GameFontNormal end
+  if not obj and FONT_FALLBACK[role] then obj = _G[FONT_FALLBACK[role]] end
   if obj then fs:SetFontObject(obj) end
 end
 
@@ -156,7 +168,7 @@ function W.Paint(f, bg, border, style)
 end
 
 ----------------------------------------------------------------------
--- Tooltip helper: gold title + body (UX §2.8)
+-- Tooltip helper: gold title + body (UX sec 2.8)
 ----------------------------------------------------------------------
 function W.AttachTooltip(owner, title, body, anchor)
   owner:HookScript("OnEnter", function(self)
@@ -177,8 +189,12 @@ end
 -- Card / panel: bg1 fill, UI-Tooltip-Border edge in trimQuiet, optional gold heading + 1px rule
 ----------------------------------------------------------------------
 function W.Card(parent, heading)
-  local card = W.NewFrame(parent)
-  W.Paint(card, "bg1", "trimQuiet", "card")
+  -- AD-05 3.2: a card is a recessed well (W.Inset, defined in UI/Native.lua); flat backdrop only if unavailable.
+  local card = W.Inset and W.Inset(parent)
+  if not card then
+    card = W.NewFrame(parent)
+    W.Paint(card, "bg1", "trimQuiet", "card")
+  end
   if heading then
     card.Heading = W.Text(card, "heading", heading, "LEFT", "gold")
     card.Heading:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -9)
@@ -192,13 +208,167 @@ function W.Card(parent, heading)
 end
 
 ----------------------------------------------------------------------
--- Buttons: normal | primary (ruby) | danger | ready (gold)
+-- Buttons (AD-05 3.3): art-only replica of the stock panel button on a plain unnamed Button (no template,
+-- so no $parent text part). State art swaps happen in mouse/enable events; there is no per-frame script.
+-- Kinds: primary | secondary | destructive | icon (aliases: normal, danger, ready; see W.ButtonStyle).
 ----------------------------------------------------------------------
+local PANEL_ART = "Interface\\Buttons\\UI-Panel-Button-"
+local RING_PX = 2
+
+local function ringEdges(b)
+  local r = {}
+  local function tex() local t = b:CreateTexture(nil, "OVERLAY"); t:SetTexture(FLAT); return t end
+  r.t = tex(); r.t:SetPoint("TOPLEFT"); r.t:SetPoint("TOPRIGHT"); r.t:SetHeight(RING_PX)
+  r.b = tex(); r.b:SetPoint("BOTTOMLEFT"); r.b:SetPoint("BOTTOMRIGHT"); r.b:SetHeight(RING_PX)
+  r.l = tex(); r.l:SetPoint("TOPLEFT"); r.l:SetPoint("BOTTOMLEFT"); r.l:SetWidth(RING_PX)
+  r.r = tex(); r.r:SetPoint("TOPRIGHT"); r.r:SetPoint("BOTTOMRIGHT"); r.r:SetWidth(RING_PX)
+  return r
+end
+
+local function setRing(b, shown, color)
+  if shown and not b.Ring then b.Ring = ringEdges(b) end
+  local ring = b.Ring
+  if not ring then return end
+  for _, t in pairs(ring) do
+    if shown then
+      t:SetVertexColor(color[1], color[2], color[3], color[4] or 1)
+      t:Show()
+    else
+      t:Hide()
+    end
+  end
+end
+
+local function fontObj(name) return name and _G[name] or nil end
+
+local function applyButtonState(b)
+  local def = b.style.def
+  local enabled = b:IsEnabled() and true or false
+  local state = (not enabled) and "Disabled" or (b.pushed and "Down" or "Up")
+  local tint = enabled and def.tint or { 1, 1, 1 }
+  for _, t in ipairs(b.Art) do
+    t:SetTexture(PANEL_ART .. state)
+    t:SetVertexColor(tint[1], tint[2], tint[3], 1)
+  end
+  local ringColor = b.ringColor or def.ringColor or C.trim
+  setRing(b, enabled and def.ring and b.ringOn ~= false, ringColor)
+  if b.Icon then
+    local c
+    if not enabled then c = C.textDisabled
+    elseif b.pushed then c = { 0.878, 0.69, 0, 1 }   -- #E0B000
+    elseif b.hover then c = { 1, 1, 1, 1 }
+    else c = C.gold end
+    b.Icon:SetVertexColor(c[1], c[2], c[3], 1)
+  end
+end
+
+local function applyButtonFonts(b)
+  local def = b.style.def
+  if not def.normalFont then return end
+  local n, h, d = fontObj(def.normalFont), fontObj(def.highlightFont), fontObj(def.disabledFont)
+  if n then b:SetNormalFontObject(n) end
+  if h then b:SetHighlightFontObject(h) end
+  if d then b:SetDisabledFontObject(d) end
+end
+
+function W.Button(parent, text, kind, width, height)
+  local b = CreateFrame("Button", nil, parent)
+  b.style = W.ButtonStyle(kind)
+  b:SetSize(width or 100, height or 24)
+  local L = b:CreateTexture(nil, "BACKGROUND")
+  L:SetPoint("TOPLEFT"); L:SetPoint("BOTTOMLEFT"); L:SetWidth(12)
+  L:SetTexCoord(0, 0.09375, 0, 0.6875)
+  local R = b:CreateTexture(nil, "BACKGROUND")
+  R:SetPoint("TOPRIGHT"); R:SetPoint("BOTTOMRIGHT"); R:SetWidth(12)
+  R:SetTexCoord(0.53125, 0.625, 0, 0.6875)
+  local M = b:CreateTexture(nil, "BACKGROUND")
+  M:SetPoint("TOPLEFT", L, "TOPRIGHT"); M:SetPoint("BOTTOMRIGHT", R, "BOTTOMLEFT")
+  M:SetTexCoord(0.09375, 0.53125, 0, 0.6875)
+  b.Left, b.Middle, b.Right, b.Art = L, M, R, { L, M, R }
+  b:SetHighlightTexture(PANEL_ART .. "Highlight", "ADD")
+  local hl = b:GetHighlightTexture()
+  if hl then hl:SetTexCoord(0, 0.625, 0, 0.6875) end
+
+  b.Label = W.Text(b, "body", text, "CENTER")
+  b.Label:SetPoint("LEFT", b, "LEFT", 6, 0)
+  b.Label:SetPoint("RIGHT", b, "RIGHT", -6, 0)
+  b.Label:SetWordWrap(false)
+  b:SetFontString(b.Label)
+  b:SetPushedTextOffset(1, -1)
+  applyButtonFonts(b)
+
+  b:SetScript("OnEnter", function(self) self.hover = true; applyButtonState(self) end)
+  b:SetScript("OnLeave", function(self) self.hover = false; self.pushed = false; applyButtonState(self) end)
+  b:SetScript("OnMouseDown", function(self) if self:IsEnabled() then self.pushed = true; applyButtonState(self) end end)
+  b:SetScript("OnMouseUp", function(self) self.pushed = false; applyButtonState(self) end)
+  b:SetScript("OnShow", applyButtonState)
+  b:SetScript("OnEnable", applyButtonState)
+  b:SetScript("OnDisable", function(self) self.pushed = false; applyButtonState(self) end)
+
+  function b:SetText(t) self.Label:SetText(t or "") end
+  function b:GetText() return self.Label:GetText() end
+  -- Swap the kind in place (e.g. Start <-> Stop campaign).
+  function b:SetVariant(k)
+    self.style = W.ButtonStyle(k)
+    applyButtonFonts(self)
+    applyButtonState(self)
+  end
+  -- nil | "posted" | "blocked": word colour via font objects (GameFontGreen / GameFontRed) + matching ring.
+  function b:SetLook(look)
+    self.lookName = look
+    local obj, token
+    if look == "posted" then obj, token = _G.GameFontGreen, "positive"
+    elseif look == "blocked" then obj, token = _G.GameFontRed, "negative" end
+    if token then
+      self.ringColor = C[token]
+      self.ringOn = true
+      if obj then
+        self:SetNormalFontObject(obj)
+        self:SetHighlightFontObject(obj)
+      else
+        W.SetColor(self.Label, token)
+      end
+    else
+      self.ringColor, self.ringOn = nil, nil
+      applyButtonFonts(self)
+    end
+    applyButtonState(self)
+  end
+  applyButtonState(b)
+  return b
+end
+
+-- Square icon-kind button. texOrGlyph = W.TEX key / "Interface\..." path (texture) or plain text (glyph).
+function W.SquareButton(parent, texOrGlyph, size, tooltip)
+  local s = size or 26
+  local b = W.Button(parent, "", "icon", s, s)
+  local path = texOrGlyph and (W.TEX[texOrGlyph] or (tostring(texOrGlyph):find("\\", 1, true) and texOrGlyph))
+  if path then
+    b.Icon = b:CreateTexture(nil, "OVERLAY")
+    b.Icon:SetSize(s - 10, s - 10)
+    b.Icon:SetPoint("CENTER", b, "CENTER", 0, 0)
+    b.Icon:SetTexture(path)
+    applyButtonState(b)
+  else
+    b:SetText(texOrGlyph or "")
+    b.Label:ClearAllPoints()
+    b.Label:SetPoint("CENTER", b, "CENTER", 0, 0)
+  end
+  if tooltip then W.AttachTooltip(b, tooltip, nil, "ANCHOR_BOTTOM") end
+  return b
+end
+
+-- Square glyph button (close / gear / remove). glyph is plain text drawn with a font object; icon kind.
+function W.GlyphButton(parent, glyph, variant, width, height)
+  local b = W.Button(parent, glyph, "icon", width or 22, height or 20)
+  b.Label:ClearAllPoints()
+  b.Label:SetPoint("CENTER", b, "CENTER", 0, 0)
+  return b
+end
+
+-- Legacy flat look, used only by W.CloseButton (the header X is replaced by the native one in C66).
 local BUTTON_LOOK = {
-  normal  = { bg = "bg2", border = "line", hoverBg = "bg3", hoverBorder = "trim", pushBg = "bg4", text = "text" },
   primary = { bg = "ruby", border = "trim", hoverBg = "rubyHover", hoverBorder = "gold", pushBg = "bg4", text = "gold" },
-  danger  = { bg = "bg2", border = "negative", hoverBg = "bg3", hoverBorder = "negative", pushBg = "bg4", text = "text" },
-  ready   = { bg = "trim", border = "gold", hoverBg = "gold", hoverBorder = "gold", pushBg = "trimQuiet", text = "badgeText" },
 }
 
 local function refreshButton(b)
@@ -215,43 +385,23 @@ local function refreshButton(b)
   W.SetColor(b.Label, look.text)
 end
 
-function W.Button(parent, text, variant, width, height)
-  local b = W.NewFrame(parent, "Button")
-  b.look = BUTTON_LOOK[variant or "normal"] or BUTTON_LOOK.normal
-  b:SetSize(width or 100, height or 24)
-  b.Label = W.Text(b, "body", text, "CENTER")
-  b.Label:SetPoint("LEFT", b, "LEFT", 6, 0)
-  b.Label:SetPoint("RIGHT", b, "RIGHT", -6, 0)
-  b.Label:SetWordWrap(false)
-  b:SetScript("OnEnter", function(self) self.hover = true; refreshButton(self) end)
-  b:SetScript("OnLeave", function(self) self.hover = false; self.pushed = false; refreshButton(self) end)
-  b:SetScript("OnMouseDown", function(self) self.pushed = true; refreshButton(self) end)
-  b:SetScript("OnMouseUp", function(self) self.pushed = false; refreshButton(self) end)
-  local baseEnable, baseDisable = b.Enable, b.Disable
-  function b:Enable() baseEnable(self); refreshButton(self) end
-  function b:Disable() baseDisable(self); refreshButton(self) end
-  function b:SetText(t) self.Label:SetText(t or "") end
-  function b:GetText() return self.Label:GetText() end
-  -- Swap the look in place (e.g. Start/Stop campaign: primary <-> danger).
-  function b:SetVariant(v)
-    self.look = BUTTON_LOOK[v or "normal"] or BUTTON_LOOK.normal
-    refreshButton(self)
-  end
-  refreshButton(b)
-  return b
-end
-
--- Square glyph button (close / gear). glyph is plain text drawn with a font object.
-function W.GlyphButton(parent, glyph, variant, width, height)
-  local b = W.Button(parent, glyph, variant, width or 22, height or 20)
-  b.Label:ClearAllPoints()
-  b.Label:SetPoint("CENTER", b, "CENTER", 0, 0)
-  return b
-end
-
 ----------------------------------------------------------------------
--- Edit box: bg0 well, line border, trim on focus
+-- Edit box: bg0 recess, dark edge; focus = warm 2 px gold ring (AD-05 3.5), HookScript-safe
 ----------------------------------------------------------------------
+local FOCUS_RING = { 0.788, 0.635, 0.227, 1 }   -- #C9A23A
+
+local function focusRing(owner, px)
+  local r = {}
+  local function tex() local t = owner:CreateTexture(nil, "OVERLAY"); t:SetTexture(FLAT); t:SetVertexColor(unpack(FOCUS_RING)); t:Hide(); return t end
+  r.t = tex(); r.t:SetPoint("TOPLEFT"); r.t:SetPoint("TOPRIGHT"); r.t:SetHeight(px)
+  r.b = tex(); r.b:SetPoint("BOTTOMLEFT"); r.b:SetPoint("BOTTOMRIGHT"); r.b:SetHeight(px)
+  r.l = tex(); r.l:SetPoint("TOPLEFT"); r.l:SetPoint("BOTTOMLEFT"); r.l:SetWidth(px)
+  r.r = tex(); r.r:SetPoint("TOPRIGHT"); r.r:SetPoint("BOTTOMRIGHT"); r.r:SetWidth(px)
+  function r.Show(on) for _, t in pairs(r) do if type(t) == "table" then t:SetShown(on and true or false) end end end
+  return r
+end
+W.FocusRing = focusRing   -- shared with wells (composer, C69)
+
 function W.EditBox(parent, width, height, placeholder)
   local e = CreateFrame("EditBox", nil, parent, "BackdropTemplate")
   e:SetSize(width or 200, height or 28)
@@ -259,7 +409,8 @@ function W.EditBox(parent, width, height, placeholder)
   e:SetTextInsets(8, 8, 0, 0)
   local fo = _G[FONT.body]
   if fo then e:SetFontObject(fo) end
-  W.Paint(e, "bg0", "line")
+  W.Paint(e, "bg0", { 0.012, 0.008, 0.004, 1 })
+  e.Focus = focusRing(e, 2)
   if placeholder then
     e.Placeholder = W.Text(e, "body", placeholder, "LEFT", "textDisabled")
     e.Placeholder:SetPoint("LEFT", e, "LEFT", 8, 0)
@@ -270,8 +421,8 @@ function W.EditBox(parent, width, height, placeholder)
       self.Placeholder:SetShown((self:GetText() or "") == "" and not self:HasFocus())
     end
   end
-  e:SetScript("OnEditFocusGained", function(self) W.Paint(self, "bg0", "trim"); sync(self) end)
-  e:SetScript("OnEditFocusLost", function(self) W.Paint(self, "bg0", "line"); sync(self) end)
+  e:HookScript("OnEditFocusGained", function(self) self.Focus.Show(true); sync(self) end)
+  e:HookScript("OnEditFocusLost", function(self) self.Focus.Show(false); sync(self) end)
   e:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
   e:HookScript("OnTextChanged", sync)
   sync(e)
@@ -279,31 +430,33 @@ function W.EditBox(parent, width, height, placeholder)
 end
 
 ----------------------------------------------------------------------
--- Checkbox: 17x17 well, gold check, optional right-hand label
+-- Checkbox (AD-05 3.5): plain unnamed 22x22 CheckButton on the classic check art; checked = gold tcui-check glyph
 ----------------------------------------------------------------------
--- Native CheckButton (toggles itself); checked state = real tcui-check glyph, never a filled square.
+local CHECK_ART = "Interface\\Buttons\\UI-CheckBox-"
+
 function W.CheckBox(parent, label, onChange)
-  local cb = CreateFrame("CheckButton", nil, parent, "BackdropTemplate")
-  cb:SetSize(17, 17)
-  W.Paint(cb, "bg0", "trimQuiet")
-  local function glyph(setter, token)
+  local cb = CreateFrame("CheckButton", nil, parent)
+  cb:SetSize(22, 22)
+  cb:SetNormalTexture(CHECK_ART .. "Up")
+  cb:SetPushedTexture(CHECK_ART .. "Down")
+  cb:SetHighlightTexture(CHECK_ART .. "Highlight", "ADD")
+  local function glyph(setter, getter, token)
     setter(cb, W.TEX.check)
-    local t = (setter == cb.SetCheckedTexture) and cb:GetCheckedTexture() or cb:GetDisabledCheckedTexture()
+    local t = getter(cb)
     if t then
       t:ClearAllPoints()
       t:SetPoint("CENTER", cb, "CENTER", 0, 0)
-      t:SetSize(13, 13)
+      t:SetSize(14, 14)
       t:SetVertexColor(C[token][1], C[token][2], C[token][3], 1)
     end
   end
-  glyph(cb.SetCheckedTexture, "gold")
-  glyph(cb.SetDisabledCheckedTexture, "textDisabled")
+  glyph(cb.SetCheckedTexture, cb.GetCheckedTexture, "gold")
+  -- disabled + checked: the native grey check art
+  cb:SetDisabledCheckedTexture(CHECK_ART .. "Check-Disabled")
   cb.Label = W.Text(cb, "body", label, "LEFT")
   cb.Label:SetPoint("LEFT", cb, "RIGHT", 6, 0)
   local w = (label and cb.Label:GetStringWidth()) or 0
   cb:SetHitRectInsets(0, -(w + 6), 0, 0)
-  cb:SetScript("OnEnter", function(self) if self:IsEnabled() then W.Paint(self, "bg0", "trim") end end)
-  cb:SetScript("OnLeave", function(self) W.Paint(self, "bg0", self:IsEnabled() and "trimQuiet" or "rule") end)
   cb:SetScript("OnClick", function(self)
     if onChange then onChange(self:GetChecked() and true or false, self) end
   end)
@@ -364,7 +517,7 @@ function W.CloseButton(parent, onClick)
 end
 
 ----------------------------------------------------------------------
--- Opaque singleton tooltip (AD-02 §5.1): our own frame, alpha-1.0 fill so chat never bleeds through.
+-- Opaque singleton tooltip (AD-02 sec 5.1): our own frame, alpha-1.0 fill so chat never bleeds through.
 -- GameTooltip is never restyled (Blizzard-shared).
 ----------------------------------------------------------------------
 local Tooltip = {}
@@ -485,10 +638,6 @@ local FOREVER_LAYOUT = "ButtonFrameTemplateNoPortrait"
 local FOREVER_BORDER = { 1, 0.84, 0.45, 1 }
 local FOREVER_BG_TINT = { 0.55, 0.45, 0.33 }
 
-function W.HasTemplate(name)
-  return (C_XMLUtil and C_XMLUtil.GetTemplateInfo and C_XMLUtil.GetTemplateInfo(name) ~= nil) and true or false
-end
-
 local function applyForeverChrome(f)
   local nine = f.NineSlice
   if nine then
@@ -506,7 +655,7 @@ end
 -- Returns frame with f.chrome = "window" | "plaque", f.TitleLabel, f.Content (interior anchor frame).
 function W.CreateChromeFrame(name, parent, title)
   local f
-  if W.HasTemplate(FOREVER_TEMPLATE) then
+  if W.HasTemplate and W.HasTemplate(FOREVER_TEMPLATE) then
     local ok, fr = pcall(CreateFrame, "Frame", name, parent, FOREVER_TEMPLATE)
     if ok and fr then
       f = fr
@@ -545,7 +694,7 @@ function W.CreateChromeFrame(name, parent, title)
   return f
 end
 
--- Overhanging 54 px medallion (UX §2.1): TOPLEFT -13,+16, click-through, above the border.
+-- Overhanging 54 px medallion (UX sec 2.1): TOPLEFT -13,+16, click-through, above the border.
 W.MEDALLION_TEXTURE = "Interface\\AddOns\\TradeChatUI\\Media\\Textures\\tcui-medallion"
 function W.AttachMedallion(f)
   if f.Medallion then return f.Medallion end
@@ -574,30 +723,109 @@ function W.Dot(parent, size)
 end
 
 ----------------------------------------------------------------------
--- CountBadge (AD-02 §5.1 / UX §10.13): bold pill, height 18, width max(24, textW+16), "99+" never clips.
--- Contrast: active 15.19, inactive-emphasised 13.42, inactive-muted >= 6.8.
+-- CountBadge (AD-05 13.12, Option C): soft rounded crimson capsule, 3-slice, height 16,
+-- width max(20, ceil(textW + 12)). Two addon textures: tcui-countpill (fill) + tcui-countpill-rim (rim),
+-- each 32x16 white RGBA, tinted per state. Falls back to Option A (inline text, no box) if they fail to load.
 ----------------------------------------------------------------------
+local BADGE_STYLE = "capsule"   -- "inline" | "paren" | "capsule"
+W.BADGE_STYLE = BADGE_STYLE
+local PILL_H, PILL_CAP, PILL_MINW, PILL_PAD = 16, 8, 20, 12
+
+-- Pure: text for a count. n <= 0 / nil -> "". style "paren" wraps in parentheses.
+function W.CountText(n, style)
+  n = tonumber(n) or 0
+  if n <= 0 then return "" end
+  local txt = n > 99 and "99+" or tostring(math.floor(n))
+  if style == "paren" then return "(" .. txt .. ")" end
+  return txt
+end
+
+-- Pure: colour role of the count text. Gold when unseen or on the active tab, muted when idle.
+function W.CountColorRole(active, unseen)
+  if unseen or active then return "gold" end
+  return "textMuted"
+end
+
+-- Pure: capsule palette (hex) per state. Unseen/active = crimson + gold rim; idle = dark + bronze rim.
+function W.CountPalette(active, unseen)
+  if active then return { fill = "8F1D18", rim = "FFD100", text = "FFE27A" } end
+  if unseen then return { fill = "8F1D18", rim = "E2B24A", text = "FFE27A" } end
+  return { fill = "261E1A", rim = "7A5B2A", text = "B9A789" }
+end
+
+-- Pure: capsule width for a measured text width.
+function W.CountWidth(textW)
+  return math.max(PILL_MINW, math.ceil((tonumber(textW) or 0) + PILL_PAD))
+end
+
+local function slice(tex, path, u0, u1)
+  local ok = tex:SetTexture(path)
+  tex:SetTexCoord(u0, u1, 0, 1)
+  return ok ~= false   -- nil (older clients) is treated as loaded; only an explicit false means missing
+end
+
 function W.CountBadge(parent)
-  local b = W.NewFrame(parent)
-  b:SetHeight(18)
+  local b = CreateFrame("Frame", nil, parent)
+  b:SetHeight(PILL_H)
   b:SetFrameLevel(parent:GetFrameLevel() + 3)
   b:EnableMouse(false)
+
+  local function trio(layer, path)
+    local l = b:CreateTexture(nil, layer)
+    l:SetPoint("TOPLEFT"); l:SetPoint("BOTTOMLEFT"); l:SetWidth(PILL_CAP)
+    local r = b:CreateTexture(nil, layer)
+    r:SetPoint("TOPRIGHT"); r:SetPoint("BOTTOMRIGHT"); r:SetWidth(PILL_CAP)
+    local m = b:CreateTexture(nil, layer)
+    m:SetPoint("TOPLEFT", l, "TOPRIGHT"); m:SetPoint("BOTTOMRIGHT", r, "BOTTOMLEFT")
+    local ok = slice(l, path, 0, 0.25)
+    ok = slice(m, path, 0.25, 0.75) and ok
+    ok = slice(r, path, 0.75, 1) and ok
+    return { l, m, r }, ok
+  end
+
   b.Text = b:CreateFontString(nil, "OVERLAY")
   W.SetFontRole(b.Text, "badge")
-  b.Text:SetPoint("CENTER", b, "CENTER", 0, 0)
   b.count, b.emphasized, b.active = 0, false, false
+  b.inline = (BADGE_STYLE ~= "capsule")
+  if not b.inline then
+    local fillOk, rimOk
+    b.Fill, fillOk = trio("BACKGROUND", W.TEX.countPill)
+    b.Rim, rimOk = trio("ARTWORK", W.TEX.countPillRim)
+    if not (fillOk and rimOk) then
+      for _, t in ipairs(b.Fill) do t:Hide() end
+      for _, t in ipairs(b.Rim) do t:Hide() end
+      b.inline = true   -- Option A fallback: no box, ever a square
+    end
+  end
+  if b.inline then
+    b.Text:SetPoint("LEFT", b, "LEFT", 0, 0)
+  else
+    b.Text:SetPoint("CENTER", b, "CENTER", 0, 0)
+  end
+
+  local function tint(set, hex)
+    local c = rgb(hex)
+    for _, t in ipairs(set) do t:SetVertexColor(c[1], c[2], c[3], 1) end
+  end
 
   function b:Refresh()
     local n = tonumber(self.count) or 0
     if n <= 0 then self:Hide(); return end
-    self.Text:SetText(n > 99 and "99+" or tostring(n))
-    self:SetWidth(math.max(24, self.Text:GetStringWidth() + 16))
-    local bg, fg
-    if self.active then bg, fg = "badgeBgA", "badgeTextA"
-    elseif self.emphasized then bg, fg = "badgeBgI", "gold"
-    else bg, fg = "badgeBgI", "textMuted" end
-    W.Paint(self, bg, "trim")
-    W.SetColor(self.Text, fg)
+    local style = (BADGE_STYLE == "paren") and "paren" or "capsule"
+    self.Text:SetText(W.CountText(n, style))
+    local tw = self.Text:GetStringWidth() or 0
+    local unseen = self.emphasized
+    if self.inline then
+      self:SetWidth(math.max(1, tw))
+      W.SetColor(self.Text, W.CountColorRole(self.active, unseen))
+    else
+      local pal = W.CountPalette(self.active, unseen)
+      self:SetWidth(W.CountWidth(tw))
+      tint(self.Fill, pal.fill)
+      tint(self.Rim, pal.rim)
+      local c = rgb(pal.text)
+      self.Text:SetTextColor(c[1], c[2], c[3], 1)
+    end
     self:Show()
   end
 
@@ -617,7 +845,7 @@ function W.CountBadge(parent)
 end
 
 ----------------------------------------------------------------------
--- W.Segmented (AD-03 §4.5): flat toggle. items = { {key, label}, ... }; unnamed frames only.
+-- W.Segmented (AD-03 sec 4.5): flat toggle. items = { {key, label}, ... }; unnamed frames only.
 ----------------------------------------------------------------------
 function W.Segmented(parent, items, onSelect)
   local f = W.NewFrame(parent)
@@ -625,18 +853,22 @@ function W.Segmented(parent, items, onSelect)
   W.Paint(f, "bg0", "line")
   f.segs, f.byKey, f.activeKey = {}, {}, nil
 
+  -- UX 13.5: active = gold-lit (8A6A22 -> 3B2A0D, E8B93A ring, words FFF1B8); idle = dark recess, words B8962E.
+  local LIT_TOP, LIT_BOT, LIT_RING = rgb("8A6A22"), rgb("3B2A0D"), rgb("E8B93A")
   local function paint(seg)
     local active = (f.activeKey == seg.key)
     if active then
-      W.Paint(seg, "bg3", "trim")
-      W.SetColor(seg.Label, "labelActive")
+      W.Paint(seg, LIT_BOT, LIT_RING)
+      seg.Lit:Show()
+      seg.Label:SetTextColor(1, 0.945, 0.722, 1)
     else
+      seg.Lit:Hide()
       if seg.hover then
         W.Paint(seg, "bg0", "trimQuiet")
         W.SetColor(seg.Label, "text")
       else
         W.Paint(seg, "bg0", "line")
-        W.SetColor(seg.Label, "textMuted")
+        seg.Label:SetTextColor(0.722, 0.588, 0.18, 1)
       end
     end
     seg.Underline:SetShown(active)
@@ -660,6 +892,15 @@ function W.Segmented(parent, items, onSelect)
     seg.key = it[1]
     seg.Label = W.Text(seg, "label", it[2] or "", "CENTER", "textMuted")
     seg.Label:SetPoint("CENTER")
+    seg.Lit = seg:CreateTexture(nil, "BORDER")
+    seg.Lit:SetPoint("TOPLEFT", seg, "TOPLEFT", 1, -1)
+    seg.Lit:SetPoint("BOTTOMRIGHT", seg, "BOTTOMRIGHT", -1, 1)
+    seg.Lit:SetColorTexture((LIT_TOP[1] + LIT_BOT[1]) / 2, (LIT_TOP[2] + LIT_BOT[2]) / 2, (LIT_TOP[3] + LIT_BOT[3]) / 2, 1)
+    if seg.Lit.SetGradient and _G.CreateColor then
+      pcall(seg.Lit.SetGradient, seg.Lit, "VERTICAL", _G.CreateColor(LIT_BOT[1], LIT_BOT[2], LIT_BOT[3], 1),
+        _G.CreateColor(LIT_TOP[1], LIT_TOP[2], LIT_TOP[3], 1))
+    end
+    seg.Lit:Hide()
     seg.Underline = seg:CreateTexture(nil, "OVERLAY")
     seg.Underline:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 1)
     seg.Underline:SetHeight(2)

@@ -97,30 +97,62 @@ end
 ----------------------------------------------------------------------
 -- Build
 ----------------------------------------------------------------------
+-- Pure: kind -> { label text, color token } (AD-05 3.8)
+function Changelog.KindTag(kind)
+  local token = KIND_TOKEN[kind]
+  if token then return { tostring(kind):upper(), token } end
+  return { tostring(kind):upper(), "text" }
+end
+
+local TAG_W, TAG_H, TAG_GAP = 86, 18, 10
+local WARM_TINT = { 0.95, 0.88, 0.78 }   -- same Rock canvas tint as MainWindow (C66)
+
+local function colorOf(token)
+  return (W.C and W.C[token]) or { 1, 1, 1, 1 }
+end
+
 local function buildBullets(child, e)
   local y = 0
   local rows = {}
+  local textW = TEXT_W + 14 - TAG_W - TAG_GAP
   for _, note in ipairs((e and e.notes) or {}) do
     local row = CreateFrame("Frame", nil, child)
     row:SetPoint("TOPLEFT", child, "TOPLEFT", 0, -y)
     row:SetWidth(TEXT_W + 14)
-    local pip = row:CreateTexture(nil, "ARTWORK")
-    pip:SetSize(8, 8)
-    pip:SetTexture(W.TEX.pip)
-    pip:SetVertexColor(W.C.gold[1], W.C.gold[2], W.C.gold[3], 1)
-    pip:SetPoint("TOPLEFT", row, "TOPLEFT", 0, -3)
-    local fs = W.Text(row, "body", nil, "LEFT", "text")
-    fs:SetPoint("TOPLEFT", row, "TOPLEFT", 14, 0)
-    fs:SetWidth(TEXT_W)
-    fs:SetWordWrap(true)
+    local tag = Changelog.KindTag(note.kind or "")
+    local kc = colorOf(tag[2])
+    local bg0 = colorOf("bg0")
+    local pill = CreateFrame("Frame", nil, row)
+    pill:SetSize(TAG_W, TAG_H)
+    pill:SetPoint("TOPLEFT", row, "TOPLEFT", 0, -1)
+    local edge = pill:CreateTexture(nil, "BACKGROUND")
+    edge:SetAllPoints()
+    edge:SetColorTexture(kc[1], kc[2], kc[3], 1)
+    local fill = pill:CreateTexture(nil, "BORDER")
+    fill:SetPoint("TOPLEFT", pill, "TOPLEFT", 1, -1)
+    fill:SetPoint("BOTTOMRIGHT", pill, "BOTTOMRIGHT", -1, 1)
+    fill:SetColorTexture(bg0[1], bg0[2], bg0[3], 1)
+    local lab = pill:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    lab:SetPoint("CENTER", pill, "CENTER", 0, 0)
+    lab:SetText(tag[1])
+    W.SetColor(lab, tag[2])
+    local fs = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    fs:SetPoint("TOPLEFT", row, "TOPLEFT", TAG_W + TAG_GAP, 0)
+    fs:SetWidth(textW)
+    fs:SetJustifyH("LEFT")
     fs:SetJustifyV("TOP")
-    local kind = note.kind
-    local token = KIND_TOKEN[kind] or "text"
-    fs:SetText(W.Colorize(token, kind or "") .. "  " .. tostring(note.text or ""))
-    local h = math.max(14, math.ceil(fs:GetStringHeight() or 14))
+    fs:SetWordWrap(true)
+    fs:SetText(tostring(note.text or ""))
+    local h = math.max(TAG_H + 2, math.ceil(fs:GetStringHeight() or 14))
     row:SetHeight(h)
+    local hair = row:CreateTexture(nil, "ARTWORK")
+    local tq = colorOf("trimQuiet")
+    hair:SetColorTexture(tq[1], tq[2], tq[3], 0.6)
+    hair:SetHeight(1)
+    hair:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 0, -(BULLET_GAP + 1) / 2)
+    hair:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", 0, -(BULLET_GAP + 1) / 2)
     rows[#rows + 1] = row
-    y = y + h + BULLET_GAP
+    y = y + h + BULLET_GAP + 4
   end
   return y
 end
@@ -148,13 +180,22 @@ local function build()
     f.TitleLabel:SetPoint("LEFT", f, "TOPLEFT", 47, -11)
     f.TitleLabel:SetPoint("RIGHT", f, "TOPRIGHT", -40, -11)
   end
-  if f.CloseButton and f.CloseButton.Hide then
-    f.CloseButton:Hide(); f.CloseButton:SetAlpha(0); f.CloseButton:EnableMouse(false)
+  if f.Bg and f.Bg.SetVertexColor then f.Bg:SetVertexColor(WARM_TINT[1], WARM_TINT[2], WARM_TINT[3]) end
+  -- Native X (AD-05 2.1 / O-3): template-owned CloseButton, raised above the NineSlice border.
+  local close = f.CloseButton
+  if close and close.SetScript then
+    close:Show()
+    close:SetAlpha(1)
+    close:EnableMouse(true)
+    close:SetScript("OnClick", function() f:Hide() end)
+    local lvl = (f.NineSlice and f.NineSlice.GetFrameLevel and f.NineSlice:GetFrameLevel() or f:GetFrameLevel()) + 10
+    if close:GetFrameLevel() < lvl then close:SetFrameLevel(lvl) end
+  else
+    close = W.CloseButton(f, function() f:Hide() end)
+    close:SetFrameLevel(f:GetFrameLevel() + 20)
+    close:SetPoint("CENTER", f, "TOPRIGHT", -22, -11)
+    f.TCUIClose = close
   end
-  local close = W.CloseButton(f, function() f:Hide() end)
-  close:SetFrameLevel(f:GetFrameLevel() + 20)
-  close:SetPoint("CENTER", f, "TOPRIGHT", -22, -11)
-  f.TCUIClose = close
 
   -- Version heading (the only place the version shows, BR-8 / AC-11)
   local head = W.Text(f.Content, "readout", "Version " .. ((e and e.version) or Changelog.CurrentVersion()), "CENTER", "gold")
@@ -162,13 +203,12 @@ local function build()
   f.Heading = head
 
   -- "What's New" card with a scroll region
-  local card = W.NewFrame(f.Content)
-  W.Paint(card, "bg1", "trimQuiet")
+  local card = W.Inset(f.Content)
   card:SetPoint("TOPLEFT", f.Content, "TOPLEFT", 0, -HEADING_H)
   card:SetPoint("BOTTOMRIGHT", f.Content, "BOTTOMRIGHT", 0, FOOTER_H)
   local sf = CreateFrame("ScrollFrame", nil, card)
-  sf:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -10)
-  sf:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -22, 10)
+  sf:SetPoint("TOPLEFT", card, "TOPLEFT", 10, -8)
+  sf:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -26, 8)
   local child = CreateFrame("Frame", nil, sf)
   child:SetWidth(TEXT_W + 14)
   sf:SetScrollChild(child)
@@ -180,7 +220,7 @@ local function build()
   rule:SetHeight(1)
   rule:SetPoint("TOPLEFT", child, "TOPLEFT", 0, -(bodyH + 6))
   rule:SetPoint("TOPRIGHT", child, "TOPRIGHT", 0, -(bodyH + 6))
-  local cap = W.Text(child, "caption", capText or "", "LEFT", "textMuted")
+  local cap = W.Text(child, "caption", capText or "Maintained by Vapok", "LEFT", "textMuted")
   cap:SetPoint("TOPLEFT", child, "TOPLEFT", 0, -(bodyH + 14))
   local childH = bodyH + 14 + 16
   child:SetHeight(childH)
@@ -190,24 +230,39 @@ local function build()
   local height = math.max(MIN_H, math.min(MAX_H, want))
   f:SetSize(WIDTH, height)
 
-  -- Thin rail: only visible on overflow
-  local rail = CreateFrame("Frame", nil, card)
-  rail:SetWidth(8)
-  rail:SetPoint("TOPRIGHT", card, "TOPRIGHT", -6, -10)
-  rail:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -6, 10)
-  local track = rail:CreateTexture(nil, "BACKGROUND")
-  track:SetAllPoints()
-  track:SetColorTexture(W.C.bg0[1], W.C.bg0[2], W.C.bg0[3], 1)
-  local thumb = rail:CreateTexture(nil, "ARTWORK")
-  thumb:SetWidth(8)
-  thumb:SetColorTexture(W.C.trim[1], W.C.trim[2], W.C.trim[3], 1)
-  rail:Hide()
-  f.Rail = rail
+  -- Scrollbar: native MinimalScrollBar when available, else a recessed groove rail.
+  local bar = W.FromTemplate and W.FromTemplate("EventFrame", card, "MinimalScrollBar")
+  local su = rawget(_G, "ScrollUtil")
+  local native = false
+  local rail, thumb
+  if bar and su and su.InitScrollFrameWithScrollBar then
+    bar:SetPoint("TOPRIGHT", card, "TOPRIGHT", -8, -8)
+    bar:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -8, 8)
+    if bar.SetHideIfUnscrollable then bar:SetHideIfUnscrollable(true) end
+    native = pcall(su.InitScrollFrameWithScrollBar, sf, bar)
+    f.ScrollBar = bar
+  end
+  if not native then
+    if bar and bar.Hide then bar:Hide() end
+    rail = CreateFrame("Frame", nil, card)
+    rail:SetWidth(8)
+    rail:SetPoint("TOPRIGHT", card, "TOPRIGHT", -8, -8)
+    rail:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -8, 8)
+    local track = rail:CreateTexture(nil, "BACKGROUND")
+    track:SetAllPoints()
+    track:SetColorTexture(W.C.bg0[1], W.C.bg0[2], W.C.bg0[3], 1)
+    thumb = rail:CreateTexture(nil, "ARTWORK")
+    thumb:SetWidth(8)
+    thumb:SetColorTexture(W.C.trim[1], W.C.trim[2], W.C.trim[3], 1)
+    rail:Hide()
+    f.Rail = rail
+  end
 
   local function viewH() return sf:GetHeight() or 0 end
   local function maxScroll() return math.max(0, childH - viewH()) end
   local function updateRail()
     local ms = maxScroll()
+    if not rail then return end
     if ms <= 0 then
       rail:Hide(); sf:SetVerticalScroll(0)
       return
