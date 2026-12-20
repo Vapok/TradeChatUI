@@ -20,7 +20,6 @@ local SEARCH_DEBOUNCE = 0.15
 local DIFF_TOKEN = { [0] = "diffOptimal", [1] = "diffMedium", [2] = "diffEasy", [3] = "diffTrivial" }
 local DIFF_NAME = { [0] = "Orange", [1] = "Yellow", [2] = "Green", [3] = "Grey" }
 local LEGEND_NAME = { [0] = "Optimal", [1] = "Medium", [2] = "Easy", [3] = "Trivial" }
-local HYPERLINK_KINDS = { item = true, spell = true, enchant = true, quest = true, talent = true, achievement = true, currency = true }
 
 local CLEAR = { 0, 0, 0, 0 }
 local HOVER_EDGE = { 0.722, 0.588, 0.18, 1 }     -- #B8962E
@@ -554,16 +553,10 @@ local function rowHover(row, on)
     return
   end
   local d = row.data
-  if d and d.link and GameTooltip then
-    GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
-    local link = d.link:match("|H(.-)|h") or d.link
-    if pcall(GameTooltip.SetHyperlink, GameTooltip, link) then
-      local line = AdvertisePage.DifficultyLine(d.difficulty)
-      if line then GameTooltip:AddLine(line, 0.95, 0.9, 0.81, true) end
-      GameTooltip:Show()
-    elseif GameTooltip:IsOwned(row) then
-      GameTooltip:Hide()
-    end
+  if d and d.link and W.ShowLinkTooltip(row, "ANCHOR_RIGHT", d.link) then
+    local line = AdvertisePage.DifficultyLine(d.difficulty)
+    if line then GameTooltip:AddLine(line, 0.95, 0.9, 0.81, true) end
+    GameTooltip:Show()
   end
 end
 
@@ -1104,12 +1097,7 @@ local function buildComposer(p)
   m:SetFading(false)
   m:SetMaxLines(4)
   m:SetHyperlinksEnabled(true)
-  m:SetScript("OnHyperlinkEnter", function(self, link)
-    local kind = type(link) == "string" and link:match("^(%a+):")
-    if not (kind and HYPERLINK_KINDS[kind]) or not GameTooltip then return end
-    GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
-    if not pcall(GameTooltip.SetHyperlink, GameTooltip, link) then GameTooltip:Hide() end
-  end)
+  m:SetScript("OnHyperlinkEnter", function(self, link) W.ShowLinkTooltip(self, "ANCHOR_CURSOR", link) end)
   m:SetScript("OnHyperlinkLeave", function() if GameTooltip then GameTooltip:Hide() end end)
   p.Preview = m
 
