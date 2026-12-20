@@ -278,8 +278,8 @@ local function forEachRow(page, fn)
   page.ScrollBox:ForEachFrame(fn)
 end
 
--- mode: "reset" (rebuild order newest-first, scroll top) | "flush" (insert queued rows at top, scroll top) | nil
-function FeedPage.Sync(page, mode)
+-- syncMode: "reset" (rebuild order newest-first, scroll top) | "flush" (insert queued rows at top, scroll top) | nil
+function FeedPage.Sync(page, syncMode)
   if not page.ScrollBox then return end
   local key = page.key
   local all = ns.Store.Iterate(function(l) return onPage(l, key) end)
@@ -294,7 +294,7 @@ function FeedPage.Sync(page, mode)
 
   local order
   local pending = 0
-  if mode == "reset" or not page.order then
+  if syncMode == "reset" or not page.order then
     order = wanted
   else
     local keep, orderSet = {}, {}
@@ -305,7 +305,7 @@ function FeedPage.Sync(page, mode)
     local fresh = {}
     for _, l in ipairs(wanted) do if not orderSet[l] then fresh[#fresh + 1] = l end end
     local hovering = page.ScrollBox:IsMouseOver()
-    if mode == "flush" or (#fresh > 0 and atTop(page) and not hovering) then
+    if syncMode == "flush" or (#fresh > 0 and atTop(page) and not hovering) then
       order = {}
       for _, l in ipairs(fresh) do order[#order + 1] = l end
       for _, l in ipairs(keep) do order[#order + 1] = l end
@@ -319,8 +319,8 @@ function FeedPage.Sync(page, mode)
     page.order = order
     local dp = CreateDataProvider()
     for i = 1, #order do dp:Insert(order[i]) end
-    page.ScrollBox:SetDataProvider(dp, (mode == "reset" or mode == "flush") and nil or ScrollBoxConstants.RetainScrollPosition)
-    if mode == "flush" or mode == "reset" then page.ScrollBox:ScrollToBegin(true) end
+    page.ScrollBox:SetDataProvider(dp, (syncMode == "reset" or syncMode == "flush") and nil or ScrollBoxConstants.RetainScrollPosition)
+    if syncMode == "flush" or syncMode == "reset" then page.ScrollBox:ScrollToBegin(true) end
   else
     forEachRow(page, FeedRow.Update)
   end
@@ -337,13 +337,14 @@ function FeedPage.Sync(page, mode)
   end
   page.ClearBtn:SetShown(needle ~= "")
 
+  local filterMode = mode(key)
   local snoozed = #ns.Store.ListSnoozed()
   page.SnoozedButton:SetText(string.format("Snoozed senders (%d)", snoozed))
   local counts = ns.Store.TabCounts()[key] or { all = 0, relevant = 0 }
   local hidden = #ns.Store.Iterate(function(l) return l.hidden == "snooze" and ns.Store.CategoryOf(l) == key
-    and (mode(key) == "ALL" or ns.Store.IsRelevant(l)) end)
+    and (filterMode == "ALL" or ns.Store.IsRelevant(l)) end)
   local parts = {}
-  if mode(key) == "ALL" and counts.relevant > 0 then
+  if filterMode == "ALL" and counts.relevant > 0 then
     parts[#parts + 1] = string.format("%d of %d listings match you. Switch to Relevant to hide the other %d.",
       counts.relevant, counts.all, counts.all - counts.relevant)
   end
@@ -353,7 +354,7 @@ function FeedPage.Sync(page, mode)
   page.HintStrip:SetShown(#parts > 0)
   if #parts > 0 then page.HintStrip.Text:SetText(table.concat(parts, "  \194\183  ")) end
   if page.Toggle then
-    page.Toggle:SetActive(mode(key))
+    page.Toggle:SetActive(filterMode)
     page.Toggle:SetLabel("ALL", string.format("All (%d)", counts.all))
     page.Toggle:SetLabel("RELEVANT", string.format("Relevant (%d)", counts.relevant))
   end
