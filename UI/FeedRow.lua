@@ -14,9 +14,9 @@ FeedRow.SPACING = 2
 FeedRow.NARROW_WIDTH = 900     -- UX §2.6: below this window width the reason detail text is hidden
 
 local FLAT = "Interface\\Buttons\\WHITE8X8"
-local ICON_TEXT = "Interface\\Icons\\INV_Misc_Note_01"
-local ICON_WHISPER = "Interface\\ChatFrame\\UI-ChatIcon-Chat-Up"
 local ICON_SNOOZE = "Interface\\Icons\\INV_Misc_PocketWatch_01"
+local ICON_DIR = "Interface\\Icons\\"
+local ICON_UNKNOWN_PATH = ICON_DIR .. "INV_Misc_QuestionMark"
 local CRITICAL_SECONDS = 60
 local MAX_LINK_BUTTONS = 4
 
@@ -61,18 +61,78 @@ function FeedRow.ActionKind(isRelevant)
   return isRelevant and "primary" or "secondary"
 end
 
-local function itemIcon(listing)
-  local ids = listing.parsed and listing.parsed.itemIDs
+-- Service words -> class icon (AD-06 3.8 step 5). Pure strings, no lookups.
+local SERVICE_CLASS_ICON = {}
+for _, w in ipairs({ "port", "ports", "portal", "portals", "mage water", "mage food", "conjured water", "conjured food" }) do
+  SERVICE_CLASS_ICON[w] = ICON_DIR .. "ClassIcon_Mage"
+end
+for _, w in ipairs({ "lockpick", "lockpicking", "lockbox", "lockboxes", "lock box", "junkbox", "junkboxes",
+                     "open box", "pick lock", "unlock" }) do
+  SERVICE_CLASS_ICON[w] = ICON_DIR .. "ClassIcon_Rogue"
+end
+for _, w in ipairs({ "summon", "summons", "healthstone", "healthstones" }) do
+  SERVICE_CLASS_ICON[w] = ICON_DIR .. "ClassIcon_Warlock"
+end
+FeedRow.SERVICE_CLASS_ICON = SERVICE_CLASS_ICON
+
+-- Non-service professions found by a word scan (the Parser only records the crafting ones).
+local SCAN_WORDS = { "mining", "miner", "cooking", "cook", "first aid", "fa" }
+
+local function profIcon(prof)
+  local icons = ns.AdSources and ns.AdSources.ICONS
+  return icons and prof and icons[prof] or nil
+end
+
+local function scanProfession(text)
+  local K = ns.Keywords
+  local aliases = K and K.PROFESSION_ALIASES
+  if not aliases or type(text) ~= "string" then return nil end
+  local plain = ns.Util.PlainText(text):lower()
+  local bestPos, bestProf
+  for _, w in ipairs(SCAN_WORDS) do
+    local pos = plain:find("%f[%w]" .. w:gsub("%s", "%%s") .. "%f[%W]")
+    if pos and aliases[w] and (not bestPos or pos < bestPos) then bestPos, bestProf = pos, aliases[w] end
+  end
+  return bestProf
+end
+
+-- Pure icon resolver (AD-06 3.8). Item icon (cached getInstant) -> craft link profession -> parsed profession
+-- -> mining/cooking/first-aid word scan -> class service word -> question mark. Returns path, itemID.
+function FeedRow.IconFor(listing, getInstant)
+  local parsed = listing and listing.parsed
+  local ids = parsed and parsed.itemIDs
   local id = ids and ids[1]
-  if id then
-    local ci = rawget(_G, "C_Item")
-    local getInstant = (ci and ci.GetItemInfoInstant) or rawget(_G, "GetItemInfoInstant")
-    if getInstant then
-      local ok, _, _, _, _, icon = pcall(getInstant, id)
-      if ok and icon then return icon, id end
+  if id and getInstant then
+    local ok, _, _, _, _, icon = pcall(getInstant, id)
+    if ok and icon then return icon, id end
+  end
+  if parsed then
+    local cl = parsed.craftLinks and parsed.craftLinks[1]
+    local p = cl and profIcon(cl.profession)
+    if p then return p, id end
+    if parsed.professions and next(parsed.professions) then
+      local tiers = (ns.AdSources and ns.AdSources.RECIPE_PROFESSIONS) or {}
+      local best
+      for name in pairs(parsed.professions) do
+        if profIcon(name) then
+          local t = tiers[name] or 9
+          if not best or t < best.t or (t == best.t and name < best.name) then best = { t = t, name = name } end
+        end
+      end
+      if best then return profIcon(best.name), id end
     end
   end
-  return ICON_TEXT, id
+  local scanned = profIcon(scanProfession(listing and listing.text))
+  if scanned then return scanned, id end
+  local svc = parsed and parsed.serviceWord
+  if svc and SERVICE_CLASS_ICON[svc] then return SERVICE_CLASS_ICON[svc], id end
+  return (ns.W and ns.W.ICON_UNKNOWN) or ICON_UNKNOWN_PATH, id
+end
+
+local function itemIcon(listing)
+  local ci = rawget(_G, "C_Item")
+  local getInstant = (ci and ci.GetItemInfoInstant) or rawget(_G, "GetItemInfoInstant")
+  return FeedRow.IconFor(listing, getInstant)
 end
 
 local function firstItemLink(listing)
@@ -126,15 +186,6 @@ end
 local function hookHover(frame, row)
   frame:HookScript("OnEnter", function() refreshHover(row) end)
   frame:HookScript("OnLeave", function() refreshHover(row) end)
-end
-
-local function actionButton(row, kind, xOffset, icon, glyph)
-  local b = W.SquareButton(row, icon or glyph, 26)
-  b:SetPoint("TOPRIGHT", row, "TOPRIGHT", xOffset, -12)
-  hookHover(b, row)
-  b.kind = kind
-  row.Actions[#row.Actions + 1] = b
-  return b
 end
 
 local function build(row)
@@ -195,7 +246,7 @@ local function build(row)
 
   row.Message = W.Text(row, "body", "", "LEFT")
   row.Message:SetPoint("TOPLEFT", row, "TOPLEFT", 58, -30)
-  row.Message:SetPoint("TOPRIGHT", row, "TOPRIGHT", -236, -30)
+  row.Message:SetPoint("TOPRIGHT", row, "TOPRIGHT", -180, -30)
   row.Message:SetHeight(16)
   row.Message:SetWordWrap(false)
   row.Measure = W.Text(row, "body", "", "LEFT")      -- hidden: measures link offsets inside the message
@@ -242,25 +293,32 @@ local function build(row)
   row.Age = W.Text(row, "caption", "", "RIGHT", "textMuted")
   row.Age:SetWidth(44)   -- "10:00" fits; anchored after the quick-action block (F18)
 
-  -- TTL bar (3 px)
+  -- TTL hairline (1 px, no track) sitting on the row divider
   row.TTL = CreateFrame("StatusBar", nil, row)
-  row.TTL:SetHeight(3)
-  row.TTL:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 58, 4)
-  row.TTL:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -112, 4)
+  row.TTL:SetHeight(1)
+  row.TTL:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 58, 1)
+  row.TTL:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -12, 1)
   row.TTL:SetStatusBarTexture(FLAT)
   row.TTL:SetMinMaxValues(0, 1)
   row.TTL.Bg = row.TTL:CreateTexture(nil, "BACKGROUND")
   row.TTL.Bg:SetAllPoints()
-  row.TTL.Bg:SetColorTexture(C.bg0[1], C.bg0[2], C.bg0[3], 1)
+  row.TTL.Bg:SetColorTexture(C.bg0[1], C.bg0[2], C.bg0[3], 0)
 
   -- Quick actions
-  local whisper = actionButton(row, "whisper", -98, ICON_WHISPER)
-  local snooze = actionButton(row, "snooze", -68, ICON_SNOOZE)
-  local dismiss = actionButton(row, "dismiss", -38, nil, "x")
+  local whisper = W.Button(row, "Whisper", FeedRow.ActionKind(false), 74, 24)
+  whisper:SetPoint("RIGHT", row, "RIGHT", -72, 0)
+  local snooze = W.IconButton(row, ICON_SNOOZE, 18)
+  snooze:SetPoint("LEFT", whisper, "RIGHT", 8, 0)
+  local dismiss = W.IconButton(row, "close", 14)
+  dismiss:SetPoint("LEFT", whisper, "RIGHT", 34, 0)
+  for _, b in ipairs({ whisper, snooze, dismiss }) do
+    hookHover(b, row)
+    row.Actions[#row.Actions + 1] = b
+  end
   row.WhisperBtn = whisper
   -- Age / Chip / ReasonDetail chain off the Whisper button: 32 px clearance before it (F18)
   row.Age:ClearAllPoints()
-  row.Age:SetPoint("TOPRIGHT", whisper, "TOPLEFT", -32, 4)
+  row.Age:SetPoint("TOPRIGHT", whisper, "TOPLEFT", -16, 8)
   row.Chip:ClearAllPoints()
   row.Chip:SetPoint("TOPRIGHT", row.Age, "TOPLEFT", -12, 0)
   row.ReasonDetail:ClearAllPoints()
@@ -354,11 +412,11 @@ function FeedRow.Tick(row)
   local critical = remaining < CRITICAL_SECONDS
   row.TTL:SetValue(math.max(0, math.min(1, remaining / ttl)))
   if critical then
-    row.TTL:SetStatusBarColor(C.negative[1], C.negative[2], C.negative[3], 1)
+    row.TTL:SetStatusBarColor(C.negative[1], C.negative[2], C.negative[3], 0.7)
     W.SetColor(row.Age, "warning")
     row:SetAlpha(0.55)
   else
-    row.TTL:SetStatusBarColor(C.gold[1], C.gold[2], C.gold[3], 1)
+    row.TTL:SetStatusBarColor(C.trimQuiet[1], C.trimQuiet[2], C.trimQuiet[3], 0.45)
     W.SetColor(row.Age, "textMuted")
     row:SetAlpha(1)
   end
@@ -371,8 +429,8 @@ function FeedRow.Update(row)
   local m = ns.Store.FirstMatch(l)
   row.match = m
 
-  local icon, itemID = itemIcon(l)
-  row.Icon:SetTexture(icon)
+  local icon = itemIcon(l)
+  W.SafeIcon(row.Icon, icon)
   row.iconLink = firstItemLink(l)
   row.IconBtn:EnableMouse(row.iconLink ~= nil)
 
@@ -407,7 +465,7 @@ function FeedRow.Update(row)
   local kind = FeedRow.ActionKind(rel)
   if row.whisperKind ~= kind then
     row.whisperKind = kind
-    row.WhisperBtn:SetVariant(rel and kind or "icon")
+    row.WhisperBtn:SetVariant(kind)
   end
   refreshHover(row)
   FeedRow.Tick(row)
