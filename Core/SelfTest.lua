@@ -261,6 +261,90 @@ function SelfTest.Probes()
   else
     out[#out + 1] = "Hub: probe error"
   end
+  local okN, native = pcall(SelfTest.NativeProbes)
+  if okN and type(native) == "table" then
+    for _, line in ipairs(native) do out[#out + 1] = line end
+  else
+    out[#out + 1] = "Native probe: error"
+  end
+  return out
+end
+
+-- AD-05 3.9 / 3.10 native probe tables (names only; pure data).
+local PROBE_TEMPLATES = {
+  "PortraitFrameTemplate", "InsetFrameTemplate", "UIPanelCloseButton", "MinimalSliderTemplate",
+  "MinimalScrollBar", "WowScrollBoxList", "WowStyle1DropdownTemplate",
+}
+local PROBE_ATLASES = {
+  "RedButton-Exit", "common-search-border-left", "common-search-border-middle", "common-search-border-right",
+  "common-search-magnifyingglass", "common-search-clearbutton", "Minimal_SliderBar_Left",
+  "common-dropdown-textholder", "common-dropdown-a-button", "uiframe-tab-left", "uiframe-activetab-left",
+}
+local PROBE_FILES = {
+  "Interface\\Buttons\\UI-Panel-Button-Up", "Interface\\Buttons\\UI-Panel-Button-Down",
+  "Interface\\Buttons\\UI-Panel-Button-Disabled", "Interface\\Buttons\\UI-Panel-Button-Highlight",
+  "Interface\\Buttons\\UI-CheckBox-Up", "Interface\\Buttons\\UI-CheckBox-Down",
+  "Interface\\Buttons\\UI-CheckBox-Highlight", "Interface\\Buttons\\UI-CheckBox-Check-Disabled",
+  "Interface\\QuestFrame\\UI-QuestTitleHighlight", "Interface\\Common\\UI-TooltipDivider-Transparent",
+  "Interface\\FrameGeneral\\UI-Background-Rock", "Interface\\FrameGeneral\\UI-Background-Marble",
+  "Interface\\DialogFrame\\UI-DialogBox-Background-Dark", "Interface\\DialogFrame\\UI-DialogBox-Border",
+}
+-- 3.10 chip icons
+local PROBE_ICONS = {
+  "Trade_Engraving", "Trade_Mining", "Trade_Alchemy", "Trade_BlackSmithing", "Trade_Engineering",
+  "Trade_LeatherWorking", "Trade_Tailoring", "INV_Misc_Food_15", "Spell_Holy_SealOfSacrifice",
+  "ClassIcon_Rogue", "INV_Misc_Bag_08", "INV_Misc_QuestionMark", "INV_Misc_PocketWatch_01",
+}
+local PROBE_ADDON_TEX = { "tcui-countpill.tga", "tcui-countpill-rim.tga" }   -- Option C capsule badge (AD-05 13.12)
+
+-- Does a texture path load? Uses one scratch texture; headless / no client -> nil (unknown).
+local function fileLoads(tex, path)
+  if not tex then return nil end
+  local ok, res = pcall(tex.SetTexture, tex, path)
+  if not ok then return false end
+  return res ~= false
+end
+
+local function guard(fn, name)
+  if not fn then return nil end
+  local ok, res = pcall(fn, name)
+  if not ok then return nil end
+  return res and true or false
+end
+
+-- One line per template / atlas / file: "OK" or "fallback". Pure and safe headlessly (no client -> "n/a").
+function SelfTest.NativeProbes()
+  local out = {}
+  local W = ns.W
+  local ok, bad, total = 0, 0, 0
+  local function add(kind, name, present)
+    total = total + 1
+    local word
+    if present == nil then word = "n/a"
+    elseif present then word = "OK"; ok = ok + 1
+    else word = "fallback"; bad = bad + 1 end
+    out[#out + 1] = ("native %s %s: %s"):format(kind, name, word)
+  end
+  for _, n in ipairs(PROBE_TEMPLATES) do
+    add("template", n, guard(W and W.HasTemplate, n))
+  end
+  for _, n in ipairs(PROBE_ATLASES) do
+    add("atlas", n, guard(W and W.HasAtlas, n))
+  end
+  local tex
+  local cf, parent = rawget(_G, "CreateFrame"), rawget(_G, "UIParent")
+  if cf and parent then
+    local okF, fr = pcall(cf, "Frame", nil, parent)
+    if okF and fr and fr.CreateTexture then
+      local okT, t = pcall(fr.CreateTexture, fr)
+      if okT then tex = t end
+    end
+  end
+  for _, n in ipairs(PROBE_FILES) do add("file", n:match("[^\\]+$"), fileLoads(tex, n)) end
+  for _, n in ipairs(PROBE_ICONS) do add("icon", n, fileLoads(tex, "Interface\\Icons\\" .. n)) end
+  local base = "Interface\\AddOns\\" .. tostring(addonName) .. "\\Media\\Textures\\"
+  for _, n in ipairs(PROBE_ADDON_TEX) do add("texture", n, fileLoads(tex, base .. n)) end
+  table.insert(out, 1, ("Native probe: %d OK \194\183 %d fallback \194\183 %d total"):format(ok, bad, total))
   return out
 end
 
