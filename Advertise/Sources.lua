@@ -11,6 +11,31 @@ local TIP = " " .. EMDASH .. " tip appreciated"   -- AD-02 10.3 (matches Adverti
 AdSources.RECIPE_PROFESSIONS = { Alchemy = 1, Blacksmithing = 1, Enchanting = 1, Engineering = 1, Leatherworking = 1,
                                  Tailoring = 1, Mining = 2, Cooking = 3, ["First Aid"] = 3 }
 
+-- AD-05 3.10: static icon paths (pure strings, no runtime lookups). Painted via W.SafeIcon, so a bad path shows "?".
+local ICON_DIR = "Interface\\Icons\\"
+local FALLBACK_ICON = ICON_DIR .. "INV_Misc_QuestionMark"
+AdSources.ICONS = {
+  Enchanting = ICON_DIR .. "Trade_Engraving", Mining = ICON_DIR .. "Trade_Mining",
+  Alchemy = ICON_DIR .. "Trade_Alchemy", Blacksmithing = ICON_DIR .. "Trade_BlackSmithing",
+  Engineering = ICON_DIR .. "Trade_Engineering", Leatherworking = ICON_DIR .. "Trade_LeatherWorking",
+  Tailoring = ICON_DIR .. "Trade_Tailoring", Cooking = ICON_DIR .. "INV_Misc_Food_15",
+  ["First Aid"] = ICON_DIR .. "Spell_Holy_SealOfSacrifice",
+  BAGS = ICON_DIR .. "INV_Misc_Bag_08", FALLBACK = FALLBACK_ICON,
+}
+
+function AdSources.IconFor(entry, classFile)
+  if type(entry) ~= "table" then return FALLBACK_ICON end
+  if entry.kind == "SERVICES" then
+    if type(classFile) == "string" and classFile ~= "" then return ICON_DIR .. "ClassIcon_" .. classFile end
+    return FALLBACK_ICON
+  elseif entry.kind == "BAGS" then
+    return AdSources.ICONS.BAGS
+  elseif entry.kind == "PROFESSION" then
+    return AdSources.ICONS[entry.name] or FALLBACK_ICON
+  end
+  return FALLBACK_ICON
+end
+
 local function count(t)
   local n = 0
   if type(t) == "table" then for _ in pairs(t) do n = n + 1 end end
@@ -44,14 +69,15 @@ function AdSources.List(profile, servicesFn)
     return tostring(a.skillLine) < tostring(b.skillLine)
   end)
   local out = profs
+  for _, e in ipairs(out) do e.icon = AdSources.IconFor(e) end
   local sn = #servicesOf(profile, servicesFn)
   if sn > 0 then
     out[#out + 1] = { key = "SERVICES", kind = "SERVICES", name = "Class Services", count = sn, scanned = true,
-      label = ("Class Services (%d)"):format(sn) }
+      label = ("Class Services (%d)"):format(sn), icon = AdSources.IconFor({ kind = "SERVICES" }, profile.class) }
   end
   local bn = count(profile.bags)
   out[#out + 1] = { key = "BAGS", kind = "BAGS", name = "Bag Items", count = bn, scanned = true,
-    label = ("Bag Items (%d)"):format(bn) }
+    label = ("Bag Items (%d)"):format(bn), icon = AdSources.IconFor({ kind = "BAGS" }) }
   return out
 end
 

@@ -21,6 +21,11 @@ local DIFF_TOKEN = { [0] = "diffOptimal", [1] = "diffMedium", [2] = "diffEasy", 
 local DIFF_NAME = { [0] = "Orange", [1] = "Yellow", [2] = "Green", [3] = "Grey" }
 local HYPERLINK_KINDS = { item = true, spell = true, enchant = true, quest = true, talent = true, achievement = true, currency = true }
 
+local CLEAR = { 0, 0, 0, 0 }
+local HOVER_EDGE = { 0.722, 0.588, 0.18, 1 }     -- #B8962E
+local SLOT_ART = "Interface\\Buttons\\UI-Quickslot2"
+local CHAT_ICON = "Interface\\ChatFrame\\UI-ChatIcon-Chat-Up"
+
 local page
 local editBox
 local suppressText = false
@@ -306,10 +311,10 @@ local function showState(p, kind, entry)
   if not kind then st:Hide(); return end
   st.Button:Hide()
   st.Icon:Hide()
-  W.Paint(st, "bg0", "line")
+  W.Paint(st, CLEAR, CLEAR)        -- the state lives inside the list well: no second box
   W.SetColor(st.Title, "textMuted")
   if kind == "UNSCANNED" then
-    W.Paint(st, "bg0", "warning")
+    W.Paint(st, CLEAR, "warning")
     W.SetColor(st.Title, "warning")
     st.Title:SetText("Open your " .. entry.name .. " window once to scan")
     st.Body:SetText("TradeChatUI reads your recipes when the profession window opens.")
@@ -344,6 +349,7 @@ local function refreshList(p, keepPosition)
     end
   end
   showState(p, state, entry)
+  if p.Legend then p.Legend:SetShown(entry ~= nil and entry.kind == "PROFESSION") end
   local dp = CreateDataProvider(items)
   p.ScrollBox:SetDataProvider(dp, keepPosition and ScrollBoxConstants and ScrollBoxConstants.RetainScrollPosition or nil)
 end
@@ -351,63 +357,94 @@ end
 local function paintChip(chip)
   local active = chip.key == sourceKey
   if active then
-    W.Paint(chip, "bg3", "trim")
-    W.SetColor(chip.Label, "labelActive")
+    W.Paint(chip, "bg3", "trim")                    -- gold ring + lit gradient
+    W.SetColor(chip.Name, "labelActive")
   elseif chip.hover then
-    W.Paint(chip, "bg0", "trimQuiet")
-    W.SetColor(chip.Label, chip.unscanned and "textDisabled" or "text")
+    W.Paint(chip, "bg1", HOVER_EDGE)                -- hover edge #B8962E
+    W.SetColor(chip.Name, chip.unscanned and "textDisabled" or "text")
   else
-    W.Paint(chip, "bg0", "line")
-    W.SetColor(chip.Label, chip.unscanned and "textDisabled" or "textMuted")
+    W.Paint(chip, "bg0", "trimQuiet")               -- dark recess, bronze edge
+    W.SetColor(chip.Name, chip.unscanned and "textDisabled" or "textMuted")
   end
-  chip.Underline:SetShown(active)
+  chip.Ring:SetShown(active)
+  chip.Lit:SetShown(active)
+  chip.Icon:SetVertexColor(1, 1, 1, chip.unscanned and 0.55 or 1)
+end
+
+-- 30 px slot-framed icon (UI-Quickslot2 edge + W.SafeIcon). Never a coloured square: a bad path shows "?".
+local function newSlotIcon(parent, size)
+  local slot = parent:CreateTexture(nil, "ARTWORK")
+  slot:SetTexture(SLOT_ART)
+  slot:SetTexCoord(0.14, 0.86, 0.14, 0.86)
+  local icon = parent:CreateTexture(nil, "ARTWORK", nil, 1)
+  icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+  slot:SetPoint("CENTER", icon, "CENTER", 0, 0)
+  slot:SetSize(size + 8, size + 8)
+  icon:SetSize(size, size)
+  return icon, slot
+end
+
+local function sizeSlotIcon(icon, slot, size)
+  icon:SetSize(size, size)
+  slot:SetSize(size + 8, size + 8)
+end
+
+-- Option C capsule: count, or an em dash while unscanned (and "0" for an empty scanned source).
+local function paintChipBadge(chip, e)
+  local b = chip.Badge
+  b:SetCount(1, false, e.key == sourceKey)
+  if not e.scanned then
+    b.Text:SetText(EMDASH)
+  elseif (e.count or 0) <= 0 then
+    b.Text:SetText("0")
+  else
+    return
+  end
+  b:SetWidth(W.CountWidth(b.Text:GetStringWidth() or 0))
 end
 
 local function selectSource(p, key)
   sourceKey = key
   rowsCache[key] = nil     -- rebuilt on chip change (BR-5 / 6.3)
-  for _, chip in ipairs(p.Chips) do if chip:IsShown() then paintChip(chip) end end
+  for _, chip in ipairs(p.Chips) do
+    if chip:IsShown() then paintChip(chip); paintChipBadge(chip, chip.entry) end
+  end
   refreshList(p)
 end
 
--- Grid of chips + search + list anchors; depends only on the Browser card width and compact flags.
+-- Grid of chips + search + list well anchors; depends only on the Browser width and compact flags.
 local function layoutBrowser(p)
   local card = p.Browser
   local w = card:GetWidth()
   if not w or w <= 0 then w = p.compactW and 340 or 482 end
-  local innerW = w - 24
-  local colW = math.floor((innerW - 6) / 2)
-  local chipH = p.compactH and 22 or 26
+  local colW = math.floor((w - 6) / 2)
+  local chipH = p.compactH and 34 or 40
+  local iconSz = p.compactH and 26 or 30
   local n = #chipList
   for i, chip in ipairs(p.Chips) do
     if i <= n then
       local row, col = math.floor((i - 1) / 2), (i - 1) % 2
       chip:ClearAllPoints()
-      chip:SetPoint("TOPLEFT", card, "TOPLEFT", 12 + col * (colW + 6), -(34 + row * (chipH + 4)))
+      chip:SetPoint("TOPLEFT", card, "TOPLEFT", col * (colW + 6), -(34 + row * (chipH + 4)))
       chip:SetSize(colW, chipH)
+      sizeSlotIcon(chip.Icon, chip.Slot, iconSz)
     end
   end
   local nrows = math.ceil(n / 2)
   local top = 34 + (nrows > 0 and (nrows * chipH + (nrows - 1) * 4 + 6) or 0)
-  local sh = p.compactH and 24 or 28
+  local sh = p.compactH and 26 or 30
   p.Search:ClearAllPoints()
-  p.Search:SetPoint("TOPLEFT", card, "TOPLEFT", 12, -top)
-  p.Search:SetSize(innerW, sh)
-  p.ScrollBox:ClearAllPoints()
-  p.ScrollBox:SetPoint("TOPLEFT", p.Search, "BOTTOMLEFT", 0, -6)
-  p.ScrollBox:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -20, 10)
-  p.ScrollBar:ClearAllPoints()
-  p.ScrollBar:SetPoint("TOPRIGHT", card, "TOPRIGHT", -6, -(top + sh + 6))
-  p.ScrollBar:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -6, 10)
-  local extent = p.compactH and 28 or 30
+  p.Search:SetPoint("TOPLEFT", card, "TOPLEFT", 0, -top)
+  p.Search:SetSize(w, sh)
+  p.Well:ClearAllPoints()
+  p.Well:SetPoint("TOPLEFT", p.Search, "BOTTOMLEFT", 0, -6)
+  p.Well:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", 0, 0)
+  local extent = p.compactH and 38 or 46
   if p.View and p.extent ~= extent then
     p.extent = extent
     p.View:SetElementExtent(extent)
     if p.ScrollBox.FullUpdate then pcall(p.ScrollBox.FullUpdate, p.ScrollBox) end
   end
-  p.State:ClearAllPoints()
-  p.State:SetPoint("TOPLEFT", p.ScrollBox, "TOPLEFT", 0, 0)
-  p.State:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -12, 10)
 end
 
 -- Rebuild chip frames from the profile (pooled), keep the session selection when it still exists.
@@ -418,30 +455,39 @@ local function refreshChips(p)
     local chip = p.Chips[i]
     if not chip then
       chip = W.NewFrame(p.Browser, "Button")
-      chip.Label = W.Text(chip, "label", "", "CENTER", "textMuted")
-      chip.Label:SetPoint("LEFT", chip, "LEFT", 14, 0)
-      chip.Label:SetPoint("RIGHT", chip, "RIGHT", -6, 0)
-      chip.Label:SetWordWrap(false)
-      chip.Tile = chip:CreateTexture(nil, "ARTWORK")      -- 12 px colour tile (trimQuiet when unscanned)
-      chip.Tile:SetSize(12, 12)
-      chip.Tile:SetPoint("LEFT", chip, "LEFT", 6, 0)
-      chip.Underline = chip:CreateTexture(nil, "OVERLAY")
-      chip.Underline:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 1)
-      chip.Underline:SetHeight(2)
-      chip.Underline:SetPoint("BOTTOMLEFT", chip, "BOTTOMLEFT", 1, 1)
-      chip.Underline:SetPoint("BOTTOMRIGHT", chip, "BOTTOMRIGHT", -1, 1)
+      chip.Lit = chip:CreateTexture(nil, "BACKGROUND", nil, 1)       -- selected: lit gradient (tab-active idiom)
+      chip.Lit:SetPoint("TOPLEFT", chip, "TOPLEFT", 2, -2)
+      chip.Lit:SetPoint("BOTTOMRIGHT", chip, "BOTTOMRIGHT", -2, 2)
+      local lit = C.tabActTop
+      local ok = chip.Lit.SetGradient and CreateColor and pcall(chip.Lit.SetGradient, chip.Lit, "VERTICAL",
+        CreateColor(C.tabActBot[1], C.tabActBot[2], C.tabActBot[3], 1), CreateColor(lit[1], lit[2], lit[3], 1))
+      if not ok then chip.Lit:SetColorTexture(C.tabActMid[1], C.tabActMid[2], C.tabActMid[3], 1) end
+      chip.Lit:Hide()
+      chip.Ring = W.NewFrame(chip)                                    -- selected: second gold pixel (2 px ring)
+      chip.Ring:SetPoint("TOPLEFT", chip, "TOPLEFT", 1, -1)
+      chip.Ring:SetPoint("BOTTOMRIGHT", chip, "BOTTOMRIGHT", -1, 1)
+      chip.Ring:EnableMouse(false)
+      W.Paint(chip.Ring, CLEAR, "trim")
+      chip.Ring:Hide()
+      chip.Icon, chip.Slot = newSlotIcon(chip, 30)
+      chip.Icon:SetPoint("LEFT", chip, "LEFT", 9, 0)
+      chip.Badge = W.CountBadge(chip)
+      chip.Badge:SetPoint("RIGHT", chip, "RIGHT", -8, 0)
+      chip.Name = W.Text(chip, "heading", "", "LEFT", "textMuted")
+      chip.Name:SetPoint("LEFT", chip.Icon, "RIGHT", 10, 0)
+      chip.Name:SetPoint("RIGHT", chip.Badge, "LEFT", -6, 0)
+      chip.Name:SetWordWrap(false)
       chip:SetScript("OnEnter", function(self) self.hover = true; paintChip(self) end)
       chip:SetScript("OnLeave", function(self) self.hover = false; paintChip(self) end)
       chip:SetScript("OnClick", function(self) selectSource(p, self.key) end)
       p.Chips[i] = chip
     end
-    chip.key, chip.unscanned = e.key, not e.scanned
-    chip.Label:SetText(e.label)
-    local tc = e.scanned and (W.ReasonColor(e.kind == "BAGS" and "BagItem" or (e.kind == "SERVICES" and "ClassService" or "KnownRecipe")))
-      or C.trimQuiet
-    chip.Tile:SetColorTexture(tc[1], tc[2], tc[3], 1)
+    chip.key, chip.unscanned, chip.entry = e.key, not e.scanned, e
+    chip.Name:SetText(e.name)                 -- e.label ("Name (n)") stays intact for the model; the count is the badge
+    W.SafeIcon(chip.Icon, e.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
     chip:Show()
     paintChip(chip)
+    paintChipBadge(chip, e)
   end
   for i = #chipList + 1, #p.Chips do p.Chips[i]:Hide() end
   layoutBrowser(p)
@@ -458,9 +504,7 @@ end
 ----------------------------------------------------------------------
 local function rowHover(row, on)
   row.hover = on
-  local c = on and C.bg3 or C.bg1
-  row.Bg:SetColorTexture(c[1], c[2], c[3], 1)
-  W.Paint(row.Rim, { 0, 0, 0, 0 }, on and "trim" or { 0, 0, 0, 0 })
+  if row.Art then row.Art.SetHover(on) end
   if not on then
     if GameTooltip and GameTooltip:IsOwned(row) then GameTooltip:Hide() end
     return
@@ -479,21 +523,37 @@ local function rowHover(row, on)
   end
 end
 
+local function insertRow(d)
+  -- Uncached item (fallback link has no colour code) never inserts until item info loads.
+  if d and d.insert and not (d.link and d.link:find("|Hitem:", 1, true) and not d.link:find("|c", 1, true)) then insertIntoBox(d.insert) end
+end
+
 local function buildSourceRow(row)
   row.built = true
-  row.Bg = row:CreateTexture(nil, "BACKGROUND")
-  row.Bg:SetAllPoints()
-  row.Bg:SetColorTexture(C.bg1[1], C.bg1[2], C.bg1[3], 1)
-  row.Rim = W.NewFrame(row)
-  row.Rim:SetAllPoints()
-  row.Rim:EnableMouse(false)
-  row.Icon = row:CreateTexture(nil, "ARTWORK")
-  row.Icon:SetSize(22, 22)
-  row.Icon:SetPoint("LEFT", row, "LEFT", 4, 0)
-  row.Add = W.Button(row, "+", "normal", 30, 22)
-  row.Add:SetPoint("RIGHT", row, "RIGHT", -4, 0)
-  row.Pip = W.Dot(row, 8)
-  row.Pip:SetPoint("RIGHT", row.Add, "LEFT", -10, 0)
+  row.Icon, row.Slot = newSlotIcon(row, 30)
+  row.Icon:SetPoint("LEFT", row, "LEFT", 8, 0)
+  row.Add = W.SquareButton(row, "+", 26)
+  row.Add:SetPoint("RIGHT", row, "RIGHT", -8, 0)
+  W.AttachTooltip(row.Add, "Insert into ad", nil, "ANCHOR_TOP")
+  -- 9 px difficulty dot with its own small hit area (a texture cannot take a tooltip)
+  row.PipHit = CreateFrame("Frame", nil, row)
+  row.PipHit:SetSize(16, 16)
+  row.PipHit:SetPoint("RIGHT", row.Add, "LEFT", -8, 0)
+  row.PipHit:EnableMouse(true)
+  row.Pip = W.Dot(row.PipHit, 9)
+  row.Pip:SetPoint("CENTER", row.PipHit, "CENTER", 0, 0)
+  row.PipHit:SetScript("OnEnter", function(self)
+    local d = row.data
+    local line = d and AdvertisePage.DifficultyLine(d.difficulty)
+    if line and GameTooltip then
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      GameTooltip:SetText(line, 0.95, 0.9, 0.81, 1, true)
+      GameTooltip:Show()
+    end
+  end)
+  row.PipHit:SetScript("OnLeave", function(self)
+    if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+  end)
   row.Count = W.Text(row, "caption", "", "RIGHT", "textMuted")
   row.Count:SetPoint("RIGHT", row.Add, "LEFT", -10, 0)
   row.Name = W.Text(row, "body", "", "LEFT")
@@ -502,38 +562,44 @@ local function buildSourceRow(row)
   row:SetScript("OnLeave", function(self) rowHover(self, false) end)
   row.Add:HookScript("OnEnter", function() rowHover(row, true) end)
   row.Add:HookScript("OnLeave", function() rowHover(row, false) end)
-  row.Add:SetScript("OnClick", function()
-    local d = row.data
-    if d and d.insert and not (d.link and d.link:find("|Hitem:", 1, true) and not d.link:find("|c", 1, true)) then insertIntoBox(d.insert) end
-  end)
-  row:SetScript("OnClick", function(self)
-    local d = self.data
-    if d and d.insert and not (d.link and d.link:find("|Hitem:", 1, true) and not d.link:find("|c", 1, true)) then insertIntoBox(d.insert) end
-  end)
+  row.Add:SetScript("OnClick", function() insertRow(row.data) end)
+  row:SetScript("OnClick", function(self) insertRow(self.data) end)
+  W.RowArt(row, { wash = false })        -- hover wash + divider (no personal-match accent on this page)
 end
 
 function AdvertisePage.InitSourceRow(row, d)
   if not row.built then buildSourceRow(row) end
   row.data = d
   rowHover(row, false)
-  -- Uncached item (fallback link has no colour code): block + until item info loads.
   local uncached = d.link and d.link:find("|Hitem:", 1, true) and not d.link:find("|c", 1, true)
   if uncached then row.Add:Disable() else row.Add:Enable() end
+  local compact = page and page.compactH
+  sizeSlotIcon(row.Icon, row.Slot, compact and 26 or 30)
   row.Name:SetText(d.name or "")
   if d.header then W.SetColor(row.Name, "textMuted") elseif d.rid then row.Name:SetTextColor(1, 0.816, 0, 1) else W.SetColor(row.Name, "text") end
-  if d.icon then row.Icon:SetTexture(d.icon); row.Icon:Show() else row.Icon:Hide() end
+  if d.header then
+    W.SafeIcon(row.Icon, CHAT_ICON)
+  else
+    local entry = currentEntry()
+    W.SafeIcon(row.Icon, d.icon or (entry and entry.icon) or "Interface\\Icons\\INV_Misc_QuestionMark")
+  end
   row.Name:ClearAllPoints()
-  row.Name:SetPoint("LEFT", row.Icon, "RIGHT", 6, 0)
+  row.Name:SetPoint("LEFT", row.Icon, "RIGHT", 10, 0)
   local diff = tonumber(d.difficulty)
   if d.count then
     row.Count:SetText("x" .. d.count)
     row.Count:Show()
-    row.Pip:Hide()
+    row.PipHit:Hide()
     row.Name:SetPoint("RIGHT", row.Count, "LEFT", -8, 0)
+  elseif diff and DIFF_TOKEN[diff] then
+    row.Count:Hide()
+    row.Pip:SetToken(DIFF_TOKEN[diff])
+    row.PipHit:Show()
+    row.Name:SetPoint("RIGHT", row.PipHit, "LEFT", -8, 0)
   else
     row.Count:Hide()
-    if diff and DIFF_TOKEN[diff] then row.Pip:SetToken(DIFF_TOKEN[diff]); row.Pip:Show() else row.Pip:Hide() end
-    row.Name:SetPoint("RIGHT", row.Pip, "LEFT", -8, 0)
+    row.PipHit:Hide()
+    row.Name:SetPoint("RIGHT", row.Add, "LEFT", -8, 0)
   end
 end
 
@@ -637,37 +703,36 @@ local function openTemplateMenu(p)
 end
 
 local function buildStrip(p)
-  local strip = W.Card(p)
+  -- Level 0 (no card): label, dropdown, New / Rename / Delete, primary Save right-anchored, hairline below.
+  local strip = CreateFrame("Frame", nil, p)
   strip:SetPoint("TOPLEFT", p, "TOPLEFT", 0, 0)
   strip:SetPoint("TOPRIGHT", p, "TOPRIGHT", 0, 0)
-  strip:SetHeight(38)
+  strip:SetHeight(40)
   p.Strip = strip
+  strip.Hair = strip:CreateTexture(nil, "ARTWORK")
+  strip.Hair:SetColorTexture(C.trimQuiet[1], C.trimQuiet[2], C.trimQuiet[3], 0.55)
+  strip.Hair:SetHeight(1)
+  strip.Hair:SetPoint("BOTTOMLEFT", strip, "BOTTOMLEFT", 0, 0)
+  strip.Hair:SetPoint("BOTTOMRIGHT", strip, "BOTTOMRIGHT", 0, 0)
 
-  p.StripLabel = W.Text(strip, "label", "Saved templates", "LEFT", "textMuted")
-  p.StripLabel:SetPoint("LEFT", strip, "LEFT", 12, 0)
+  p.StripLabel = W.Text(strip, "heading", "Saved templates", "LEFT")
+  p.StripLabel:SetPoint("LEFT", strip, "LEFT", 0, 2)
   p.StripLabel:SetWidth(100)
 
-  p.Dropdown = W.NewFrame(strip, "Button")
-  p.Dropdown:SetSize(290, 26)
+  p.Dropdown = W.Dropdown(strip, 330, 30)
   p.Dropdown:SetPoint("LEFT", p.StripLabel, "RIGHT", 8, 0)
-  W.Paint(p.Dropdown, "bg2", "line")
-  p.DropText = W.Text(p.Dropdown, "body", "No template", "LEFT")
-  p.DropText:SetPoint("LEFT", p.Dropdown, "LEFT", 8, 0)
-  p.DropText:SetPoint("RIGHT", p.Dropdown, "RIGHT", -20, 0)
-  p.DropText:SetWordWrap(false)
-  local arrow = W.Text(p.Dropdown, "caption", "v", "RIGHT", "textMuted")
-  arrow:SetPoint("RIGHT", p.Dropdown, "RIGHT", -8, 0)
+  p.DropText = p.Dropdown        -- :SetText("name") lands in the dropdown text
   p.Dropdown:SetScript("OnClick", function() openTemplateMenu(p) end)
   W.AttachTooltip(p.Dropdown, "Template", "Pick the saved template you are editing, or save the current text as a new one.")
 
-  p.New = W.Button(strip, "New", "normal", 52, 26)
+  p.New = W.Button(strip, "New", "secondary", 56, 30)
   p.New:SetPoint("LEFT", p.Dropdown, "RIGHT", 8, 0)
-  p.Rename = W.Button(strip, "Rename", "normal", 68, 26)
+  p.Rename = W.Button(strip, "Rename", "secondary", 74, 30)
   p.Rename:SetPoint("LEFT", p.New, "RIGHT", 6, 0)
-  p.Delete = W.Button(strip, "Delete", "danger", 62, 26)
+  p.Delete = W.Button(strip, "Delete", "destructive", 70, 28)
   p.Delete:SetPoint("LEFT", p.Rename, "RIGHT", 6, 0)
-  p.Save = W.Button(strip, "Save", "primary", 86, 26)
-  p.Save:SetPoint("RIGHT", strip, "RIGHT", -12, 0)
+  p.Save = W.Button(strip, "Save", "primary", 104, 30)
+  p.Save:SetPoint("RIGHT", strip, "RIGHT", 0, 0)
   p.SavedNote = W.Text(strip, "caption", "", "RIGHT", "positive")
   p.SavedNote:SetPoint("RIGHT", p.Save, "LEFT", -8, 0)
 
@@ -715,36 +780,28 @@ end
 -- Zone 2: Source Browser
 ----------------------------------------------------------------------
 local function buildBrowser(p)
-  local card = W.Card(p, "Source Browser")
+  -- Level 0 (no card): heading + muted meta + 1.5 px gold underline, chips, search, list well.
+  local card = CreateFrame("Frame", nil, p)
   card:SetPoint("TOPLEFT", p.Strip, "BOTTOMLEFT", 0, -8)
   card:SetPoint("BOTTOMRIGHT", p.Composer, "BOTTOMLEFT", -12, 0)
-  card.RightText = W.Text(card, "caption", "", "RIGHT", "textMuted")
-  card.RightText:SetPoint("TOPRIGHT", card, "TOPRIGHT", -14, -11)
+  card.Heading = W.Text(card, "pageTitle", "Source Browser", "LEFT")
+  card.Heading:SetPoint("TOPLEFT", card, "TOPLEFT", 0, 0)
+  card.RightText = W.Text(card, "meta", "", "RIGHT", "textMuted")
+  card.RightText:SetPoint("BOTTOMRIGHT", card, "TOPRIGHT", 0, -20)
+  card.Rule = card:CreateTexture(nil, "ARTWORK")
+  card.Rule:SetColorTexture(C.trim[1], C.trim[2], C.trim[3], 0.9)
+  card.Rule:SetHeight(1.5)
+  card.Rule:SetPoint("TOPLEFT", card, "TOPLEFT", 0, -24)
+  card.Rule:SetPoint("TOPRIGHT", card, "TOPRIGHT", 0, -24)
   p.Browser = card
   p.Chips = {}
 
-  -- search box (magnifier + clear button + 0.15 s debounce, as in FeedPage)
-  local box = W.EditBox(card, 100, 28, "Search...")
+  -- search: recessed W.Search (magnifier + clear (x)), 0.15 s debounce as in FeedPage
+  local box = W.Search(card, 100, 30, "Search...")
   box:SetMaxLetters(60)
-  box.Icon = box:CreateTexture(nil, "OVERLAY")
-  box.Icon:SetSize(14, 14)
-  box.Icon:SetPoint("LEFT", box, "LEFT", 7, 0)
-  box.Icon:SetTexture(W.TEX.search)
-  box.Icon:SetVertexColor(C.textMuted[1], C.textMuted[2], C.textMuted[3], 1)
-  box:SetTextInsets(28, 26, 0, 0)
-  box.Placeholder:ClearAllPoints()
-  box.Placeholder:SetPoint("LEFT", box, "LEFT", 28, 0)
-  box.Placeholder:SetPoint("RIGHT", box, "RIGHT", -26, 0)
-  box.Placeholder:SetWordWrap(false)
-  box.Clear = W.GlyphButton(box, "x", "normal", 18, 18)
-  box.Clear:SetPoint("RIGHT", box, "RIGHT", -5, 0)
-  box.Clear:Hide()
-  box.Clear:SetScript("OnClick", function() box:SetText(""); box:ClearFocus() end)
-  box:SetScript("OnEscapePressed", function(self) self:SetText(""); self:ClearFocus() end)
   local token = 0
   box:HookScript("OnTextChanged", function(self)
     local raw = self:GetText() or ""
-    box.Clear:SetShown(raw ~= "")
     token = token + 1
     local mine = token
     local function apply()
@@ -756,19 +813,50 @@ local function buildBrowser(p)
   end)
   p.Search = box
 
-  -- scrollable list
-  p.ScrollBox = CreateFrame("Frame", nil, card, "WowScrollBoxList")
-  p.ScrollBar = CreateFrame("EventFrame", nil, card, "MinimalScrollBar")
+  -- list well (W.Inset) holding the ScrollBox + MinimalScrollBar, the state overlay, and the legend footer
+  local well = W.Inset(card)
+  p.Well = well
+  p.ScrollBox = CreateFrame("Frame", nil, well, "WowScrollBoxList")
+  p.ScrollBox:SetPoint("TOPLEFT", well, "TOPLEFT", 4, -4)
+  p.ScrollBox:SetPoint("BOTTOMRIGHT", well, "BOTTOMRIGHT", -18, 28)
+  p.ScrollBar = CreateFrame("EventFrame", nil, well, "MinimalScrollBar")
   p.ScrollBar:SetWidth(8)
-  p.View = CreateScrollBoxListLinearView(0, 0, 0, 0, 2)
-  p.extent = 30
-  p.View:SetElementExtent(30)
+  p.ScrollBar:SetPoint("TOPRIGHT", well, "TOPRIGHT", -6, -6)
+  p.ScrollBar:SetPoint("BOTTOMRIGHT", well, "BOTTOMRIGHT", -6, 30)
+  p.View = CreateScrollBoxListLinearView(0, 0, 0, 0, 0)
+  p.extent = 46
+  p.View:SetElementExtent(46)
   p.View:SetElementInitializer("Button", AdvertisePage.InitSourceRow)
   ScrollUtil.InitScrollBoxListWithScrollBar(p.ScrollBox, p.ScrollBar, p.View)
 
-  -- state overlay (unscanned / no results / empty bags)
-  local st = W.NewFrame(card)
+  -- footer: difficulty dot legend (X-7), real dot textures
+  local foot = CreateFrame("Frame", nil, well)
+  foot:SetHeight(24)
+  foot:SetPoint("BOTTOMLEFT", well, "BOTTOMLEFT", 6, 3)
+  foot:SetPoint("BOTTOMRIGHT", well, "BOTTOMRIGHT", -6, 3)
+  foot.Line = foot:CreateTexture(nil, "ARTWORK")
+  foot.Line:SetColorTexture(C.trimQuiet[1], C.trimQuiet[2], C.trimQuiet[3], 0.45)
+  foot.Line:SetHeight(1)
+  foot.Line:SetPoint("TOPLEFT", foot, "TOPLEFT", 0, 0)
+  foot.Line:SetPoint("TOPRIGHT", foot, "TOPRIGHT", 0, 0)
+  local lead = W.Text(foot, "meta", "Difficulty", "LEFT", "textMuted")
+  lead:SetPoint("LEFT", foot, "LEFT", 2, -1)
+  local prev = lead
+  for d = 0, 3 do
+    local dot = W.Dot(foot, 9)
+    dot:SetToken(DIFF_TOKEN[d])
+    dot:SetPoint("LEFT", prev, "RIGHT", d == 0 and 10 or 12, 0)
+    local lbl = W.Text(foot, "meta", DIFF_NAME[d], "LEFT", "textMuted")
+    lbl:SetPoint("LEFT", dot, "RIGHT", 4, 0)
+    prev = lbl
+  end
+  p.Legend = foot
+
+  -- state overlay (unscanned / no results / empty bags) lives inside the well
+  local st = W.NewFrame(well)
   st:SetFrameLevel(p.ScrollBox:GetFrameLevel() + 5)
+  st:SetPoint("TOPLEFT", p.ScrollBox, "TOPLEFT", 0, 0)
+  st:SetPoint("BOTTOMRIGHT", well, "BOTTOMRIGHT", -4, 28)
   st:EnableMouse(true)
   st.Icon = st:CreateTexture(nil, "ARTWORK")
   st.Icon:SetSize(24, 24)
@@ -781,7 +869,7 @@ local function buildBrowser(p)
   st.Body = W.Text(st, "caption", "", "CENTER", "textMuted")
   st.Body:SetPoint("TOPLEFT", st.Title, "BOTTOMLEFT", 0, -6)
   st.Body:SetPoint("TOPRIGHT", st.Title, "BOTTOMRIGHT", 0, -6)
-  st.Button = W.Button(st, "Clear search", "normal", 110, 24)
+  st.Button = W.Button(st, "Clear search", "secondary", 110, 26)
   st.Button:SetPoint("TOP", st.Body, "BOTTOM", 0, -10)
   st.Button:SetScript("OnClick", function() p.Search:SetText(""); p.Search:ClearFocus() end)
   st:Hide()
@@ -1048,10 +1136,10 @@ local function relayout(p)
   p.compactW, p.compactH = compactW, compactH
   local gapH = compactW and 8 or 12
   local gapV = compactH and 6 or 8
-  p.Strip:SetHeight(compactH and 32 or 38)
+  p.Strip:SetHeight(compactH and 36 or 40)
   p.StripLabel:SetText(compactW and "Templates" or "Saved templates")
   p.StripLabel:SetWidth(compactW and 60 or 100)
-  p.Dropdown:SetWidth(compactW and 224 or 290)
+  p.Dropdown:SetWidth(compactW and 250 or 330)
 
   p.Composer:ClearAllPoints()
   p.Composer:SetPoint("TOPRIGHT", p.Strip, "BOTTOMRIGHT", 0, -gapV)
