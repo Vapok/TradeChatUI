@@ -278,6 +278,27 @@ local function buildTabs(f)
 end
 
 ----------------------------------------------------------------------
+-- Header clearance (AD-10): every page's top-left header text starts right of the medallion.
+-- Contract: name that element page.Title or set page.HeaderLead; it has a single anchor,
+-- set in the builder, and layout code must not re-anchor it.
+----------------------------------------------------------------------
+MW.HEADER_GAP = 6
+-- pure: left inset (page coords) that keeps header content `gap` px right of the medallion
+function MW.HeaderInset(medX, medSize, contentX, gap)
+  return math.max(0, math.ceil(medX + medSize + gap - contentX))
+end
+MW.HEADER_INSET = MW.HeaderInset(-13, 54, 12, MW.HEADER_GAP)   -- 35 (mirrors W.AttachMedallion, Content x)
+
+function MW.ApplyHeaderClearance(page)
+  local lead = page and (page.HeaderLead or page.Title)
+  if not (lead and lead.GetPoint) then return false end
+  local point, rel, relPoint, x, y = lead:GetPoint(1)
+  if not point then return false end
+  if (x or 0) < MW.HEADER_INSET then lead:SetPoint(point, rel, relPoint, MW.HEADER_INSET, y or 0) end
+  return true
+end
+
+----------------------------------------------------------------------
 -- Pages
 ----------------------------------------------------------------------
 function MW.RegisterPage(key, builder)
@@ -292,7 +313,10 @@ local function buildPage(key)
   local builder = builders[key]
   if builder then
     local ok, res = ns.SafeCall(builder, frame.PageArea, key)
-    if ok then page = res end
+    if ok then
+      page = res
+      ns.SafeCall(MW.ApplyHeaderClearance, page)
+    end
   end
   if not page then   -- placeholder until the owning ticket's page registers
     page = CreateFrame("Frame", nil, frame.PageArea)

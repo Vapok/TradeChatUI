@@ -108,6 +108,18 @@ local function ttlMinutes()
   return math.max(1, math.floor((ns.G().ttl or 300) / 60 + 0.5))
 end
 
+-- Pure. Seconds -> words.
+function FeedPage.FormatExpireMinutes(ttlSec)
+  local s = tonumber(ttlSec)
+  if not s or s ~= s or s <= 0 or s == math.huge then s = 0 end
+  s = math.floor(s + 0.5)
+  local m, r = math.floor(s / 60), s % 60
+  local function unit(n, word) return n .. " " .. word .. (n == 1 and "" or "s") end
+  if m == 0 then return unit(r, "second") end
+  if r == 0 then return unit(m, "minute") end
+  return unit(m, "minute") .. " " .. unit(r, "second")
+end
+
 ----------------------------------------------------------------------
 -- Empty state (UX §2.10)
 ----------------------------------------------------------------------
@@ -334,7 +346,8 @@ function FeedPage.Sync(page, syncMode)
   -- header texts / pills
   local unseen, total = 0, #all
   for _, l in ipairs(all) do if ns.Store.IsRelevant(l) and not l.seen then unseen = unseen + 1 end end
-  page.Subtitle:SetText(string.format("%d new  -  rows expire after %s", unseen, FeedRow.FormatClock(ns.G().ttl or 300)))
+  page.Subtitle:SetText(string.format("%d new  -  rows expire after %s", unseen,
+    FeedPage.FormatExpireMinutes(ns.G().ttl or 300)))
   page.Showing:SetText(string.format("Showing %d of %d", #wanted, total))
   page.hasPending = pending > 0
   page.NewPill:SetShown(pending > 0)
