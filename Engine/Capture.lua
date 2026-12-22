@@ -8,7 +8,7 @@ ns.Capture = Capture
 
 local Channel, Names, Parser = ns.Channel, ns.Names, ns.Parser
 
--- seen: Trade lines accepted. chatter: of those, classified CHATTER. dropped: non-own CHATTER lines kept out of the
+-- seen: Trade lines accepted. chatter: non-own lines classified CHATTER. dropped: non-own CHATTER lines kept out of the
 -- Store (still in RawBuffer). locked: lines dropped because a value was secret. tradeSinceLastOwnPost: non-own Trade
 -- lines seen since our last own post (advertiser "buried" metric).
 local stats = { seen = 0, chatter = 0, dropped = 0, locked = 0, tradeSinceLastOwnPost = 0 }
@@ -84,13 +84,13 @@ function Capture.OnChatMsgChannel(text, playerName, _, _, _, _, zoneChannelID, c
   local line = {
     lineID = lineID, t = ns.Now(), sender = sender, senderKey = Names.Key(sender),
     guid = guid, class = class, text = text,
-    isTrade = (not chatter) or parsed.hasLink or false,
+    isTrade = own or (not chatter) or parsed.hasLink or false,   -- own posts are never tagged chatter
     primary = parsed.primary, own = own,
   }
   ns.RawBuffer.Push(line)
 
   stats.seen = stats.seen + 1
-  if chatter then stats.chatter = stats.chatter + 1 end
+  if chatter and not own then stats.chatter = stats.chatter + 1 end
   if own then
     stats.tradeSinceLastOwnPost = 0
     if echoHandler then ns.SafeCall(echoHandler, text, lineID, line) end

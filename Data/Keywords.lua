@@ -20,6 +20,22 @@ Keywords.LF_TRIGGERS = { "lf", "looking for", "need", "anyone" }
 -- Crafter-offering-work phrases: with a profession/craft link on the line they classify as WTS (service offer).
 Keywords.OFFER_TRIGGERS = { "lfw", "lf work", "looking for work" }
 Keywords.LF_WINDOW = 4
+-- TCUI-027 (AD-13): service offers without WTS/LFW. A service subject plus an offer signal, unless the sender is asking.
+Keywords.OFFER_SIGNALS = {
+  "pst", "pm me", "whisper me", "message me", "msg me",
+  "tips appreciated", "tip appreciated", "tips welcome", "tips optional",
+  "tips not required", "tips not expected", "no tip needed", "no tips needed",
+  "your mats", "ur mats", "free mats",
+  "let me pop", "let me open", "let me pick", "let me unlock", "let me craft",
+  "let me make", "let me enchant", "let me port", "let me summon",
+}
+Keywords.OFFER_VETO = {          -- the sender is asking, not offering
+  "lf", "looking for", "need", "anyone", "anybody", "someone", "somebody",
+  "who can", "can you", "can u", "could you", "can a", "can any",
+  "if you know", "do you know", "know where", "know a", "know any", "trainer",
+}
+Keywords.QUESTION_STARTERS = { how = true, where = true, what = true, why = true, which = true,
+  who = true, does = true, is = true }
 Keywords.LF_NOUNS = {
   "enchanter", "enchanters", "ench", "chanter", "enchant", "enchants", "enchanting",
   "alch", "alchemist", "bs", "blacksmith", "blacksmithing", "tailor", "lw", "leatherworker",
