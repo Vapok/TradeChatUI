@@ -216,10 +216,10 @@ local function updateCounter(p)
   W.SetColor(p.Counter, TradeChatPage.CounterToken(n))
 end
 
-local function showFail(p, reason)
+local function showFail(p, reason, note)
   p.failToken = (p.failToken or 0) + 1
   local token = p.failToken
-  p.Fail:SetText("Post failed: " .. Sender.ReasonText(reason) .. ".")
+  p.Fail:SetText("Post failed: " .. Sender.ReasonText(reason) .. "." .. (note and (" " .. note) or ""))
   p.Fail:Show()
   if C_Timer and C_Timer.After then
     C_Timer.After(FAIL_LINE_SECONDS, function()
@@ -231,12 +231,13 @@ end
 -- Enter / Send click. MUST stay synchronous inside the hardware-event handler.
 local function doSend(p)
   p.Fail:Hide()
+  local shown = p.failToken     -- dispatched failures are written by the TCUI_SEND_RESULT listener, during Send
   local ok, code = Sender.Send(p.Box:GetText() or "", "compose")
   if ok then
     p.Box:SetText("")
     p.Box:ClearFocus()          -- G1-5: Enter defocuses
-  elseif code ~= "EMPTY" then
-    showFail(p, code)           -- the text stays so nothing typed is lost
+  elseif code ~= "EMPTY" and p.failToken == shown then
+    showFail(p, code)           -- guard refusals fire no result; the text stays so nothing typed is lost
   end
   updateCounter(p)
 end
@@ -485,9 +486,21 @@ ns.Bus:Register("TCUI_CHAT_LINE", TradeChatPage, function(line)
 end)
 
 ns.Bus:Register("TCUI_CHANNEL_STATE", TradeChatPage, function() refreshCompose(page) end)
-ns.Bus:Register("TCUI_SEND_RESULT", TradeChatPage, function(origin, ok, reason)
+ns.Bus:Register("TCUI_SEND_RESULT", TradeChatPage, function(origin, ok, reason, text)
   if origin ~= "compose" or not page then return end
-  if ok then page.Fail:Hide() else showFail(page, reason) end
+  if ok then page.Fail:Hide() return end
+  local note
+  -- NO_ECHO arrives after the box was cleared: give the text back, never over a newer draft (AD-12 6.1).
+  if reason == "NO_ECHO" and text then
+    if (page.Box:GetText() or "") == "" then
+      page.Box:SetText(text)
+      page.Box:SetCursorPosition(#text)
+      updateCounter(page)
+    else
+      note = "Press Up to get your message back."
+    end
+  end
+  showFail(page, reason, note)
 end)
 ns.Bus:Register("TCUI_SETTINGS_CHANGED", TradeChatPage, function(path)
   if not page then return end

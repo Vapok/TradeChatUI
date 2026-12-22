@@ -2,8 +2,8 @@
 -- Send() must be called synchronously from a hardware event (OnClick / OnEnterPressed / key binding), NEVER from a
 -- timer or event handler (R2/R3). Echo confirmation: the own CHAT_MSG_CHANNEL line must come back within 3 s
 -- (30 s in FALLBACK) or the send resolves FAILED/NO_ECHO. There is NO automatic retry (004 AC-9, 006 BR-8).
--- Fires TCUI_SEND_RESULT(origin, ok, reasonKey).
-local addonName, ns = ...
+-- Fires TCUI_SEND_RESULT(origin, ok, reasonKey, text).
+local _, ns = ...
 
 local Sender = {}
 ns.Sender = Sender
@@ -21,7 +21,7 @@ local REASONS = {
   TOO_LONG = "Message is longer than 255 visible characters",
   ERROR = "Chat send failed",
   NO_ECHO = "No confirmation from Trade (not posted?)",
-  BLOCKED = "Blocked by the game (needs a direct click)",
+  BLOCKED = "The game blocked this message, so it was not posted",
 }
 Sender.REASONS = REASONS
 
@@ -92,7 +92,7 @@ end
 ----------------------------------------------------------------------
 -- Pending send + echo confirmation
 ----------------------------------------------------------------------
-local pending   -- { origin, text, key, deadline, fallback }
+local pending   -- { origin, text, key, deadline, fallback, inCall, blocked }
 
 -- Compare what the player sees: links collapse to [Name], so a trade: payload reformatted by the server still
 -- confirms (AD-08 4.5). Safe because only our own echoes reach this, and only while a send is pending.
@@ -103,7 +103,7 @@ local function resolve(ok, reason)
   local p = pending
   if not p then return end
   pending = nil
-  ns.Bus:Fire("TCUI_SEND_RESULT", p.origin, ok, reason)
+  ns.Bus:Fire("TCUI_SEND_RESULT", p.origin, ok, reason, p.text)
 end
 
 function Sender.IsPending() return pending ~= nil end
@@ -167,32 +167,43 @@ function Sender.Send(text, origin, opts)
     local open = (util and util.OpenChat) or rawget(_G, "ChatFrame_OpenChat")
     if type(open) ~= "function" then return false, "ERROR" end
     if not pcall(open, Sender.FallbackText(index, t)) then return false, "ERROR" end
-    pending = { origin = origin, key = matchKey(t), deadline = ns.Clock() + FALLBACK_TIMEOUT, fallback = true }
+    pending = { origin = origin, text = t, key = matchKey(t), deadline = ns.Clock() + FALLBACK_TIMEOUT, fallback = true }
     armTimeout(pending)
     Sender.HistoryPush(t)
     return true, "OPENED_NATIVE"
   end
 
+  -- Pending is armed BEFORE the call: ADDON_ACTION_* and (possibly) the echo are raised inside SendChatMessage.
+  local p = { origin = origin, text = t, key = matchKey(t), deadline = ns.Clock() + ECHO_TIMEOUT, inCall = true }
+  pending = p
   local sent, err = Sender.Dispatch(t, index)
-  if not sent then
-    ns.Bus:Fire("TCUI_SEND_RESULT", origin, false, err)
-    return false, err
+  p.inCall = false
+  if pending == p then                   -- an echo that resolved during the call counts as success
+    if p.blocked or not sent then
+      pending = nil
+      local why = p.blocked and "BLOCKED" or err
+      ns.Bus:Fire("TCUI_SEND_RESULT", origin, false, why, t)
+      return false, why
+    end
+    armTimeout(p)
   end
-  pending = { origin = origin, key = matchKey(t), deadline = ns.Clock() + ECHO_TIMEOUT }
-  armTimeout(pending)
   Sender.HistoryPush(t)
   return true, "PENDING"
 end
 
 ----------------------------------------------------------------------
--- ADDON_ACTION_BLOCKED / FORBIDDEN while a send is pending -> BLOCKED (S-1 evidence)
+-- ADDON_ACTION_BLOCKED / FORBIDDEN raised inside our SendChatMessage call -> BLOCKED (AD-12 6.1)
+-- The handler only records: Send() resolves after the call returns, so no UI code runs inside SendChatMessage.
+-- No addon-name filter (the call in progress is ours); blocks outside the call are ignored.
 ----------------------------------------------------------------------
 if rawget(_G, "CreateFrame") then
   local f = CreateFrame("Frame")
   pcall(f.RegisterEvent, f, "ADDON_ACTION_BLOCKED")
   pcall(f.RegisterEvent, f, "ADDON_ACTION_FORBIDDEN")
-  f:SetScript("OnEvent", function(_, _, name)
-    if pending and name == addonName then resolve(false, "BLOCKED") end
+  f:SetScript("OnEvent", function(_, event, name, func)
+    if not (pending and pending.inCall) then return end
+    Sender.lastBlock = { event = event, addon = name, func = func }
+    pending.blocked = true
   end)
   Sender.frame = f
 end
