@@ -262,7 +262,7 @@ local function buildTip()
   f:SetFrameStrata("FULLSCREEN_DIALOG")
   f:SetFrameLevel(100)
   f:SetToplevel(true)
-  f:EnableMouse(true)
+  ns.W.CaptureMouse(f)   -- AD-11: clicks and wheel stop at the callout
   f:SetClampedToScreen(true)
 
   local text = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightLeft")

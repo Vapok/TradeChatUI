@@ -240,6 +240,33 @@ function SelfTest.RunSources()
   return Se.MatchKey(with.insert) ~= Se.MatchKey(without.insert)
 end
 
+-- TCUI-025 (AD-11 5): tier order, and a built W.Overlay really reports root + tier on this engine.
+-- Returns ok, measured. measured = false when there is no client frame system to probe.
+local probeRoot, probePage
+local probes = {}
+function SelfTest.RunLayering()
+  local W = ns.W
+  if not W then return true, false end
+  local E = W.Elevation
+  if not (E and W.Overlay) then return false, false end
+  if not (E.POPOVER < E.MODAL and E.MODAL < E.SCRIM and E.SCRIM < 500) then return false, false end
+  local parent, cf = rawget(_G, "UIParent"), rawget(_G, "CreateFrame")
+  if not (parent and cf) then return true, false end
+  if not probeRoot then   -- hidden, unnamed, built once
+    probeRoot = cf("Frame", nil, parent)
+    probeRoot:Hide()
+    probePage = cf("Frame", nil, cf("Frame", nil, probeRoot))
+  end
+  probeRoot:SetFrameLevel(10)
+  local base = probeRoot:GetFrameLevel()
+  for _, tier in ipairs({ "POPOVER", "MODAL", "SCRIM" }) do
+    probes[tier] = probes[tier] or W.Overlay(probePage, tier)
+    W.Elevate(probes[tier], tier)
+    if probes[tier]:GetFrameLevel() ~= base + E[tier] then return false, true end
+  end
+  return true, true
+end
+
 local function yn(v) return v and "yes" or "no" end
 
 -- Informational, non-failing probes.
@@ -397,15 +424,18 @@ function SelfTest.Run()
   local okS, skl = pcall(SelfTest.RunSkills)
   local okRt, rte = pcall(SelfTest.RunRouting)
   local okSo, src = pcall(SelfTest.RunSources)
+  local okL, lay, measured = pcall(SelfTest.RunLayering)
+  lay = okL and lay or false
   rte, src = okRt and rte or false, okSo and src or false
   rel, adv, hub, chg = okR and rel or false, okA and adv or false, okH and hub or false, okC and chg or false
   skl = okS and skl or false
   local function word(b) return b and "PASS" or "FAIL" end
-  local line = ("TradeChatUI self-test: Parser %s (%d/%d) \194\183 TTL %s \194\183 Dedup %s \194\183 Buffer %s \194\183 Relevance %s \194\183 Advertiser %s \194\183 Hub %s \194\183 Changelog %s \194\183 Skills %s \194\183 Routing %s \194\183 Sources %s"):format(
-    word(pOK), pN, pT, word(ttl), word(dedup), word(buf), word(rel), word(adv), word(hub), word(chg), word(skl), word(rte), word(src))
+  local line = ("TradeChatUI self-test: Parser %s (%d/%d) \194\183 TTL %s \194\183 Dedup %s \194\183 Buffer %s \194\183 Relevance %s \194\183 Advertiser %s \194\183 Hub %s \194\183 Changelog %s \194\183 Skills %s \194\183 Routing %s \194\183 Sources %s \194\183 Layering %s"):format(
+    word(pOK), pN, pT, word(ttl), word(dedup), word(buf), word(rel), word(adv), word(hub), word(chg), word(skl), word(rte), word(src),
+    (lay and not measured) and "n/a" or word(lay))
   ns.Print(line)
   for _, p in ipairs(SelfTest.Probes()) do ns.Print("  " .. p) end
-  return pOK and ttl and dedup and buf and rel and adv and hub and chg and skl and rte and src, line
+  return pOK and ttl and dedup and buf and rel and adv and hub and chg and skl and rte and src and lay, line
 end
 
 ns.commands.test = function() SelfTest.Run() end
