@@ -34,6 +34,7 @@ UI\MainWindow.lua
 UI\FeedRow.lua
 UI\FeedPage.lua
 UI\TradeChatPage.lua
+UI\WhispersPage.lua
 UI\AdvertisePage.lua
 UI\Options.lua
 UI\Watchlist.lua
