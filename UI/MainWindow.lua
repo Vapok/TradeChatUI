@@ -704,6 +704,7 @@ MW.WELCOME_COPY = {
   "Services \226\128\148 Crafting and class services, offers (WTS / LFW) and requests (LF / WTB).",
   "All | Relevant \226\128\148 Relevant keeps only rows that fit you; matches are gold in All.",
   "Trade Chat - the live Trade scroll with a compose bar, quiet by default.",
+  "Whispers - one thread per player. Kept in memory only and cleared a while after you leave a city.",
   "Advertise - post your own ad. The game requires a real click, so nothing is ever auto-sent.",
   "Trade is hidden from your regular chat tabs by default. Untick Hide Trade in chat windows at the bottom to bring it back.",
 }
@@ -734,6 +735,7 @@ local WELCOME_ICONS = {
   "Interface\\Icons\\INV_Misc_Note_01",
   "check",
   "Interface\\ChatFrame\\UI-ChatIcon-Chat-Up",
+  "Interface\\Icons\\INV_Letter_15",
   "medallion",
 }
 
