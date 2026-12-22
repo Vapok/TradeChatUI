@@ -1,7 +1,7 @@
--- UI/WhispersPage.lua: "Whispers" tab (AD-09 3.8, Addendum A.4/A.5, UX 14.2, 14.3, 14.5; TCUI-023).
--- Page shell, thread list and empty state. The right-hand pane is laid out here and filled by later chunks.
--- Memory only: nothing about a whisper is saved. The list holds thread KEYS, never message references, so a purged
--- thread is released as soon as its DataProvider is replaced. Events are handled while the page is hidden too.
+-- UI/WhispersPage.lua: "Whispers" tab (AD-09 3.8, Addendum A.4/A.5, UX 14.2-14.5; TCUI-023).
+-- Page shell, thread list, empty state and thread view (header, listing bar, scrollback). Reply bar and actions
+-- come later. Memory only: nothing about a whisper is saved. The list holds thread KEYS; the log holds the shown
+-- thread's messages and drops them when its DataProvider is replaced. Events are handled while the page is hidden too.
 local addonName, ns = ...
 
 local W = ns.W
@@ -17,10 +17,15 @@ local CHAT_ICON = "Interface\\ChatFrame\\UI-ChatIcon-Chat-Up"
 local NATIVE_LINE = "Your normal chat still shows every whisper."
 local NOTE_LINE = "Your normal chat still shows every whisper"
 local NEUTRAL_NAME = { 0.910, 0.851, 0.690 }   -- #E8D9B0: class unknown
+local WHISPER_PINK = { r = 1, g = 0.502, b = 1 }   -- #FF80FF, when the chat settings cannot be read
+local FEED_ACCENT = { 0.424, 0.706, 0.910 }        -- #6CB4E8
+local BUBBLE_SHARE, BUBBLE_INDENT = 0.86, 0.14
+local ROW_CHROME = 26                              -- meta line and padding around a message body
+local LINE_MIN = 12
 
 local PILLS = {
   SNOOZED = { label = "Snoozed", rgb = { 0.663, 0.612, 0.510 }, why = "You snoozed this player." },
-  FEED = { label = "From Feed", short = "Feed", rgb = { 0.424, 0.706, 0.910 },
+  FEED = { label = "From Feed", short = "Feed", rgb = FEED_ACCENT,
     why = "They have a listing in your Feed" },
   TRADE = { label = "Trade", rgb = { 1, 0.690, 0.627 }, why = "First whispered shortly after your ad" },
 }
@@ -52,6 +57,7 @@ function WhispersPage.Layout(w, h, hasContext)
     stackGap = compact and 4 or 6,
     composeH = compact and 30 or 34,
     sendW = compact and 70 or 82,
+    actionsW = compact and 220 or 246,   -- header room for Invite, Snooze and Close
   }
   L.listH = h - L.bodyTop
   L.viewX = L.listW + L.gap
@@ -120,6 +126,44 @@ end
 function WhispersPage.EmptyText(minutes)
   return string.format("Whispers you send or receive in a city appear here, one thread per player. Threads are kept "
     .. "in memory only and are cleared %d minutes after you leave a city.", tonumber(minutes) or 15)
+end
+
+function WhispersPage.JumpLabel(n)
+  return "Jump to latest (" .. (n > 99 and "99+" or tostring(n)) .. " new)"
+end
+
+-- stick: the log was at its end (or could not scroll) BEFORE the rows were added.
+-- Returns follow, and the new "Jump to latest" count.
+function WhispersPage.FollowDecision(stick, count, added)
+  if stick then return true, 0 end
+  return false, (count or 0) + (added or 0)
+end
+
+function WhispersPage.ActivityText(thread, now)
+  if not (thread and thread.msgs and #thread.msgs > 0) then return "" end
+  local age = ns.Whispers.Age((now or 0) - (thread.lastAt or 0))
+  if age == "now" then return "active now" end
+  return "active " .. age .. " ago"
+end
+
+-- The pinned listing bar: one line of text and an age. An expired listing stays, marked.
+function WhispersPage.ContextModel(ctx, expired, now)
+  local raw = tostring(ctx.text or ""):gsub("[\r\n]+", " ")
+  local category = type(ctx.category) == "string" and ctx.category ~= "" and ctx.category or nil
+  if category then category = category:sub(1, 1):upper() .. category:sub(2):lower() end
+  local right = ""
+  if ctx.at then
+    local age = ns.Whispers.Age((now or 0) - ctx.at)
+    right = age == "now" and "just now" or (age .. " ago")
+  end
+  if expired then right = right == "" and "(expired)" or (right .. " (expired)") end
+  return {
+    line = category and (category .. " \194\183 " .. raw) or raw,   -- links stay live
+    title = category or "Listing",
+    full = ns.Util.PlainText(raw),
+    right = right,
+    expired = expired and true or false,
+  }
 end
 
 ----------------------------------------------------------------------
@@ -278,29 +322,273 @@ local function forEachRow(p, fn)
 end
 
 ----------------------------------------------------------------------
--- View
+-- Links (TCUI-021): hover only through the shared allowlisted helper; SetItemRef on click only.
 ----------------------------------------------------------------------
--- Header of the selected thread. Later chunks add its meta, actions, listing bar, log and reply bar.
-local function showThread(p)
+local function linkEnter(self, link)
+  W.ShowLinkTooltip(self, "ANCHOR_CURSOR", link)
+end
+
+local function linkLeave()
+  if GameTooltip then GameTooltip:Hide() end
+end
+
+local function enableLinks(f)
+  f:EnableMouse(true)
+  f:SetHyperlinksEnabled(true)
+  f:SetScript("OnHyperlinkEnter", linkEnter)
+  f:SetScript("OnHyperlinkLeave", linkLeave)
+  f:SetScript("OnHyperlinkClick", function(_, link, text, button)
+    local setItemRef = rawget(_G, "SetItemRef")
+    if setItemRef then pcall(setItemRef, link, text, button, rawget(_G, "DEFAULT_CHAT_FRAME")) end
+  end)
+end
+
+----------------------------------------------------------------------
+-- Scrollback
+----------------------------------------------------------------------
+local heights = {}   -- thread key -> { [message] = row height } for the current text width
+
+-- The player's own whisper colours, read live so chat settings apply.
+local function whisperColor(dir)
+  local info = rawget(_G, "ChatTypeInfo")
+  local c = info and info[dir == "out" and "WHISPER_INFORM" or "WHISPER"]
+  if type(c) ~= "table" or type(c.r) ~= "number" then c = WHISPER_PINK end
+  return c.r, c.g, c.b
+end
+
+local function chatFont(fs)
+  local fo = rawget(_G, "ChatFontNormal")
+  if fo then fs:SetFontObject(fo) end
+  fs:SetJustifyH("LEFT")
+  fs:SetJustifyV("TOP")
+  fs:SetWordWrap(true)
+  fs:SetNonSpaceWrap(true)
+end
+
+-- Measured on one hidden FontString, once per message and width.
+local function messageHeight(p, msg)
+  local key = p.logKey or ""
+  local cache = heights[key]
+  if not cache then
+    cache = {}
+    heights[key] = cache
+  end
+  local h = cache[msg]
+  if not h then
+    local fs = p.Measure
+    fs:SetWidth(p.textW)
+    fs:SetText(msg.x)
+    h = math.max(LINE_MIN, math.ceil(fs:GetStringHeight() or 0)) + ROW_CHROME
+    fs:SetText("")
+    cache[msg] = h
+  end
+  return h
+end
+
+local function buildMessage(row)
+  row.Wash = row:CreateTexture(nil, "BACKGROUND")
+  row.Wash:SetColorTexture(0.91, 0.73, 0.23, 0.09)
+  row.Bar = row:CreateTexture(nil, "ARTWORK")
+  row.Bar:SetWidth(2)
+  row.Bar:SetPoint("TOPLEFT", row, "TOPLEFT", 8, -2)
+  row.Bar:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 8, 2)
+  row.Who = W.Text(row, "micro", "", "LEFT")
+  row.Time = W.Text(row, "caption", "", "LEFT", "textMuted")
+  row.Time:SetPoint("LEFT", row.Who, "RIGHT", 6, 0)
+  row.Body = row:CreateFontString(nil, "OVERLAY")
+  chatFont(row.Body)
+  enableLinks(row)
+end
+
+-- Incoming sits left with a class-colour bar; mine is indented with a warm wash and says "You".
+local function paintMessage(p, row, msg)
+  local mine = msg.d == "out"
+  local indent = mine and math.floor(p.rowW * BUBBLE_INDENT) or 8
+  local thread = p.logThread
+  local r, g, b = nameColor(thread and thread.class)
+
+  row.Wash:ClearAllPoints()
+  row.Wash:SetPoint("TOPLEFT", row, "TOPLEFT", indent, -1)
+  row.Wash:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -4, 1)
+  row.Wash:SetShown(mine)
+  row.Bar:SetColorTexture(r, g, b, 1)
+  row.Bar:SetShown(not mine)
+
+  row.Who:ClearAllPoints()
+  row.Who:SetPoint("TOPLEFT", row, "TOPLEFT", indent + 8, -4)
+  if mine then
+    row.Who:SetText("You")
+    W.SetColor(row.Who, "gold")
+  else
+    row.Who:SetText(thread and thread.name or "")
+    row.Who:SetTextColor(r, g, b, 1)
+  end
+  local dateFn = rawget(_G, "date") or (os and os.date)
+  row.Time:SetText(dateFn and msg.t and dateFn("%H:%M", msg.t) or "")
+
+  row.Body:ClearAllPoints()
+  row.Body:SetPoint("TOPLEFT", row, "TOPLEFT", indent + 8, -20)
+  row.Body:SetWidth(p.textW)
+  row.Body:SetText(msg.x)
+  local cr, cg, cb = whisperColor(msg.d)
+  row.Body:SetTextColor(cr, cg, cb, 1)
+end
+
+local function resetMessage(row)
+  if row.Body then
+    row.Who:SetText("")
+    row.Time:SetText("")
+    row.Body:SetText("")
+  end
+end
+
+local function logAtEnd(p)
+  return (p.Log:IsAtEnd() or not p.Log:HasScrollableExtent()) and true or false
+end
+
+local function scrollLogToEnd(p)
+  local constants = rawget(_G, "ScrollBoxConstants")
+  p.Log:ScrollToEnd(constants and constants.NoScrollInterpolation)
+end
+
+local function updateJump(p)
+  local n = p.newCount or 0
+  if n > 0 then
+    p.Jump:SetText(WhispersPage.JumpLabel(n))
+    p.Jump:Show()
+  else
+    p.Jump:Hide()
+  end
+end
+
+-- A thread is read only when selected, on screen and scrolled to its newest message.
+local function markRead(p)
   local m = model()
-  local thread = m and selectedKey and m:Get(selectedKey)
-  if not thread then
-    p.ThreadName:SetText("")
+  if not (m and selectedKey and p.logKey == selectedKey and pageVisible() and logAtEnd(p)) then return end
+  if not m:MarkRead(selectedKey) then return end
+  p.Meta:SetText(WhispersPage.MetaText(m.count, updateBadge(m)))
+  forEachRow(p, paintRow)
+end
+
+local function newLog(p, msgs)
+  local dp = CreateDataProvider()
+  p.items = {}
+  for i = 1, #msgs do
+    local data = { msg = msgs[i] }
+    p.items[i] = data
+    dp:Insert(data)
+  end
+  p.provider = dp
+  local constants = rawget(_G, "ScrollBoxConstants")
+  p.Log:SetDataProvider(dp, constants and constants.RetainScrollPosition)
+end
+
+-- Appends in place, so a reader scrolled up is not moved. Returns how many messages arrived.
+local function appendLog(p, msgs)
+  local items = p.items
+  local cache = heights[p.logKey or ""]
+  while items[1] and items[1].msg ~= msgs[1] do   -- the message cap dropped the oldest
+    local data = table.remove(items, 1)
+    if cache then cache[data.msg] = nil end
+    p.provider:Remove(data)
+  end
+  local added = 0
+  for i = #items + 1, #msgs do
+    local data = { msg = msgs[i] }
+    items[i] = data
+    p.provider:Insert(data)
+    added = added + 1
+  end
+  return added
+end
+
+-- stick: logAtEnd() taken before anything on the page changed.
+local function refreshLog(p, thread, stick)
+  local same = thread ~= nil and thread == p.logThread
+  local resized = p.textW ~= p.builtW
+  local added = 0
+  p.busy = true   -- scroll callbacks during the update describe a half-built log
+  if resized then
+    heights = {}
+    p.builtW = p.textW
+  end
+  if same and not resized then
+    added = appendLog(p, thread.msgs)
+  elseif resized or thread ~= p.logThread or not p.provider then
+    p.logThread, p.logKey = thread, thread and thread.key or nil
+    newLog(p, thread and thread.msgs or {})
+  end
+  local follow, count = WhispersPage.FollowDecision(stick or not same, p.newCount, added)
+  p.newCount = count
+  if follow then scrollLogToEnd(p) end
+  p.busy = false
+  updateJump(p)
+end
+
+local function onLogScroll(p)
+  if p.busy or not logAtEnd(p) then return end
+  p.newCount = 0
+  updateJump(p)
+  markRead(p)
+end
+
+----------------------------------------------------------------------
+-- Header and listing bar
+----------------------------------------------------------------------
+local function paintHeader(p, thread)
+  local L = p.layout
+  local kind = thread and WhispersPage.PillKind(thread.tag, WhispersPage.IsSnoozed(thread.key))
+  local pill = kind and PILLS[kind]
+  if pill then
+    local c = pill.rgb
+    p.ThreadPill:Set(pill.label, { c[1], c[2], c[3], 0.14 }, c, c)
+    p.ThreadPill:Show()
+  else
+    p.ThreadPill:Hide()
+  end
+
+  -- the name truncates first, so the pill stays clear of the buttons
+  local name = p.ThreadName
+  name:SetWidth(0)
+  name:SetText(thread and thread.name or "")
+  local room = L.viewW - L.actionsW - 8 - (pill and (p.ThreadPill:GetWidth() or 0) + 8 or 0)
+  local wanted = name.GetUnboundedStringWidth and name:GetUnboundedStringWidth() or name:GetStringWidth() or 0
+  name:SetWidth(math.max(1, math.min(math.ceil(wanted), room)))
+  local r, g, b = nameColor(thread and thread.class)
+  name:SetTextColor(r, g, b, 1)
+
+  p.ThreadMeta:ClearAllPoints()
+  p.ThreadMeta:SetPoint("LEFT", pill and p.ThreadPill or name, "RIGHT", 8, 0)
+  p.ThreadMeta:SetPoint("RIGHT", p.Actions, "LEFT", -8, 0)
+  p.ThreadMeta:SetText(WhispersPage.ActivityText(thread, ns.Clock()))
+  p.ThreadMeta:SetShown(not L.compact)
+end
+
+local function paintContext(p, thread)
+  local bar = p.ContextBar
+  local now = ns.Clock()
+  local state = thread and model():ContextState(thread, now) or "NONE"
+  if state == "NONE" then
+    bar.full, bar.title = nil, nil
+    bar.Text:SetText("")
+    bar.Age:SetText("")
+    bar:Hide()
     return
   end
-  p.ThreadName:SetText(thread.name)
-  local r, g, b = nameColor(thread.class)
-  p.ThreadName:SetTextColor(r, g, b, 1)
+  local c = WhispersPage.ContextModel(thread.ctx, state == "EXPIRED", now)
+  bar.full, bar.title = c.full, c.title
+  local accent = c.expired and C.textMuted or FEED_ACCENT
+  bar.Band:SetColorTexture(accent[1], accent[2], accent[3], c.expired and 0.07 or 0.12)
+  bar.Accent:SetColorTexture(accent[1], accent[2], accent[3], 1)
+  bar.Text:SetText(c.line)
+  W.SetColor(bar.Text, c.expired and "textMuted" or "text")
+  bar.Age:SetText(c.right)
+  bar:Show()
 end
 
-local function scrollToSelected(p)
-  local constants = rawget(_G, "ScrollBoxConstants")
-  if not (selectedKey and p.ScrollBox.ScrollToElementDataByPredicate and constants) then return end
-  local key = selectedKey
-  p.ScrollBox:ScrollToElementDataByPredicate(function(data) return data.key == key end,
-    constants.AlignNearest, nil, true)
-end
-
+----------------------------------------------------------------------
+-- View
+----------------------------------------------------------------------
 local function emptyMinutes()
   local g = ns.G and ns.G()
   return g and g.whisperExpireMinutes
@@ -310,7 +598,9 @@ local function applyLayout(p)
   local w, h = p:GetWidth() or 0, p:GetHeight() or 0
   local L = WhispersPage.Layout(w, h, p.ContextBar:IsShown())
   local changedRows = p.compact ~= L.compact
-  p.compact = L.compact
+  p.compact, p.layout = L.compact, L
+  p.rowW = L.viewW - 18   -- the log well's insets and scroll bar
+  p.textW = math.max(40, math.floor(p.rowW * BUBBLE_SHARE) - 16)
 
   p.Toolbar:SetHeight(L.headerH)
   p.Note:SetShown(L.showNote)
@@ -334,6 +624,7 @@ local function applyLayout(p)
   p.EmptyWell:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", 0, 0)
 
   p.ThreadHeader:SetHeight(L.threadH)
+  p.Actions:SetSize(L.actionsW, L.buttonH)
   p.ContextBar:ClearAllPoints()
   p.ContextBar:SetPoint("TOPLEFT", p.View, "TOPLEFT", 0, -L.ctxTop)
   p.ContextBar:SetPoint("TOPRIGHT", p.View, "TOPRIGHT", 0, -L.ctxTop)
@@ -346,6 +637,26 @@ local function applyLayout(p)
   p.EmptyBody:SetWidth(math.min(440, (w > 0 and w or DEFAULT_W) - 40))
   if changedRows then p.ListView:SetElementExtent(L.rowH) end
   return changedRows
+end
+
+-- Everything right of the list, for the selected thread. Later chunks add its actions and reply bar.
+local function showThread(p)
+  local m = model()
+  local thread = m and selectedKey and m:Get(selectedKey) or nil
+  local stick = logAtEnd(p)
+  paintContext(p, thread)
+  applyLayout(p)   -- the log starts below the listing bar when there is one
+  paintHeader(p, thread)
+  refreshLog(p, thread, stick)
+  markRead(p)
+end
+
+local function scrollToSelected(p)
+  local constants = rawget(_G, "ScrollBoxConstants")
+  if not (selectedKey and p.ScrollBox.ScrollToElementDataByPredicate and constants) then return end
+  local key = selectedKey
+  p.ScrollBox:ScrollToElementDataByPredicate(function(data) return data.key == key end,
+    constants.AlignNearest, nil, true)
 end
 
 local function replaceList(p, list)
@@ -409,13 +720,14 @@ function WhispersPage.OpenThread(name, opts)
   return true
 end
 
--- 30 s: row ages and lapsed snoozes, updated in place.
+-- 30 s: row ages, lapsed snoozes, header age and an expiring listing, updated in place.
 local function tick()
   local m = model()
   if not (m and pageVisible()) then return end
   local unread = updateBadge(m)
   page.Meta:SetText(WhispersPage.MetaText(m.count, unread))
   forEachRow(page, paintRow)
+  showThread(page)
 end
 
 local function stopTicker(p)
@@ -468,6 +780,73 @@ local function buildList(p)
   p.ListView = view
 end
 
+local function buildContext(bar)
+  bar.Band = bar:CreateTexture(nil, "BACKGROUND")
+  bar.Band:SetAllPoints()
+  bar.Accent = bar:CreateTexture(nil, "ARTWORK")
+  bar.Accent:SetWidth(3)
+  bar.Accent:SetPoint("TOPLEFT", bar, "TOPLEFT", 0, 0)
+  bar.Accent:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 0, 0)
+  local hair = bar:CreateTexture(nil, "BORDER")
+  hair:SetColorTexture(C.gold[1], C.gold[2], C.gold[3], 0.25)
+  hair:SetHeight(1)
+  hair:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 3, 0)
+  hair:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 0, 0)
+  bar.Age = W.Text(bar, "caption", "", "RIGHT", "textMuted")
+  bar.Age:SetPoint("RIGHT", bar, "RIGHT", -8, 0)
+  bar.Text = W.Text(bar, "caption", "", "LEFT", "text")
+  bar.Text:SetPoint("LEFT", bar, "LEFT", 10, 0)
+  bar.Text:SetPoint("RIGHT", bar.Age, "LEFT", -8, 0)
+  bar.Text:SetWordWrap(false)
+  enableLinks(bar)
+  bar:SetScript("OnEnter", function(self)
+    if not (self.full and GameTooltip) then return end
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText(self.title, 1, 0.82, 0)
+    GameTooltip:AddLine(self.full, 0.95, 0.9, 0.81, true)
+    GameTooltip:Show()
+  end)
+  bar:SetScript("OnLeave", linkLeave)
+end
+
+local function buildLog(p)
+  local well = W.Inset(p.View)
+  p.LogWell = well
+  p.Log = CreateFrame("Frame", nil, well, "WowScrollBoxList")
+  p.Log:SetPoint("TOPLEFT", well, "TOPLEFT", 4, -4)
+  p.Log:SetPoint("BOTTOMRIGHT", well, "BOTTOMRIGHT", -14, 4)
+  p.LogBar = CreateFrame("EventFrame", nil, well, "MinimalScrollBar")
+  p.LogBar:SetPoint("TOPRIGHT", well, "TOPRIGHT", -4, -6)
+  p.LogBar:SetPoint("BOTTOMRIGHT", well, "BOTTOMRIGHT", -4, 6)
+  p.Measure = well:CreateFontString(nil, "OVERLAY")
+  chatFont(p.Measure)
+  p.Measure:Hide()
+
+  local view = CreateScrollBoxListLinearView()
+  view:SetElementExtentCalculator(function(_, data) return messageHeight(p, data.msg) end)
+  view:SetElementInitializer("Frame", function(row, data)
+    if not row.Body then buildMessage(row) end
+    paintMessage(p, row, data.msg)
+  end)
+  if view.SetElementResetter then view:SetElementResetter(resetMessage) end
+  ScrollUtil.InitScrollBoxListWithScrollBar(p.Log, p.LogBar, view)
+
+  local jump = W.Button(well, "", "secondary", 192, 26)
+  jump:SetPoint("BOTTOM", well, "BOTTOM", 0, 8)
+  jump:SetFrameLevel((p.Log:GetFrameLevel() or 0) + 10)
+  jump:Hide()
+  jump:SetScript("OnClick", function()
+    scrollLogToEnd(p)
+    p.newCount = 0
+    updateJump(p)
+    markRead(p)
+  end)
+  p.Jump = jump
+
+  local events = rawget(_G, "BaseScrollBoxEvents")
+  p.Log:RegisterCallback(events and events.OnScroll or "OnScroll", function() onLogScroll(p) end, p)
+end
+
 local function buildView(p)
   local v = CreateFrame("Frame", nil, p)
   p.View = v
@@ -476,13 +855,21 @@ local function buildView(p)
   head:SetPoint("TOPLEFT", v, "TOPLEFT", 0, 0)
   head:SetPoint("TOPRIGHT", v, "TOPRIGHT", 0, 0)
   p.ThreadHeader = head
+  p.Actions = CreateFrame("Frame", nil, head)   -- room for the Invite, Snooze and Close buttons
+  p.Actions:SetPoint("TOPRIGHT", head, "TOPRIGHT", 0, -4)
   p.ThreadName = W.Text(head, "title", "", "LEFT")
   p.ThreadName:SetPoint("LEFT", head, "LEFT", 4, 0)
   p.ThreadName:SetWordWrap(false)
+  p.ThreadPill = W.RoundedPill(head, 15)
+  p.ThreadPill:SetPoint("LEFT", p.ThreadName, "RIGHT", 8, 0)
+  p.ThreadPill:Hide()
+  p.ThreadMeta = W.Text(head, "caption", "", "LEFT", "textMuted")
+  p.ThreadMeta:SetWordWrap(false)
 
   p.ContextBar = CreateFrame("Frame", nil, v)
   p.ContextBar:Hide()
-  p.LogWell = W.Inset(v)
+  buildContext(p.ContextBar)
+  buildLog(p)
   p.ComposeBar = CreateFrame("Frame", nil, v)
   p.ComposeBar:SetPoint("BOTTOMLEFT", v, "BOTTOMLEFT", 0, 0)
   p.ComposeBar:SetPoint("BOTTOMRIGHT", v, "BOTTOMRIGHT", 0, 0)
@@ -507,6 +894,11 @@ end
 
 local function buildPage(container)
   local p = CreateFrame("Frame", nil, container)
+  p.items, p.newCount = {}, 0
+  -- True only while the log shows the selected thread at its newest message.
+  p.IsAtEnd = function()
+    return p.logKey ~= nil and p.logKey == selectedKey and logAtEnd(p)
+  end
   buildHeader(p)
   buildList(p)
   buildView(p)
@@ -514,7 +906,10 @@ local function buildPage(container)
   applyLayout(p)
 
   p:SetScript("OnSizeChanged", function(self)
+    local stick = logAtEnd(self)
     if applyLayout(self) then WhispersPage.Sync() end
+    showThread(self)   -- re-wraps the messages when the width changed
+    if stick then scrollLogToEnd(self) end
   end)
   p:SetScript("OnShow", function(self)
     applyLayout(self)
@@ -539,14 +934,17 @@ end
 -- Events
 ----------------------------------------------------------------------
 if ns.WhisperIO then
-  -- inView needs the log: the page reports its end position once it has one.
+  -- inView: the selected thread is on screen with its newest message showing.
   ns.WhisperIO.SetViewProvider(function()
     local inView = pageVisible() and page.IsAtEnd and page.IsAtEnd() or false
     return selectedKey, inView
   end)
 end
 
-ns.Bus:Register("TCUI_WHISPERS_CHANGED", WhispersPage, function() WhispersPage.Sync() end)
+ns.Bus:Register("TCUI_WHISPERS_CHANGED", WhispersPage, function(kind, key)
+  if kind == "expired" or kind == "evicted" then heights[key] = nil end
+  WhispersPage.Sync()
+end)
 ns.Bus:Register("TCUI_WINDOW_SHOWN", WhispersPage, function() WhispersPage.Sync() end)
 -- Snooze and Unsnooze arrive as a Store rescore.
 ns.Bus:Register("TCUI_LISTINGS_CHANGED", WhispersPage, function(kind)
