@@ -15,7 +15,7 @@ ns.ChangelogData = {
       { kind = "New", text = "Ads repeat on a timer, and every post still needs your own click." },
       { kind = "New", text = "Lockboxes above your Lockpicking skill are left out of Relevant." },
       { kind = "New", text = "A city launcher on your chat window counts new Relevant matches." },
-      { kind = "New", text = "Whispers tab: one thread per player, opened from Feed or Trade Chat, cleared a while after you leave a city." },
+      { kind = "New", text = "Whispers tab: one thread per player, cleared a while after you leave a city." },
     } },
   },
 }
