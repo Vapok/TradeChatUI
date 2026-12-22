@@ -161,6 +161,33 @@ function Parser.Classify(text)
     isService = true
   end
 
+  -- TCUI-013: first service-route word on the link-stripped text.
+  local bare = work:gsub(OPEN .. "[^" .. CLOSE .. "]*" .. CLOSE, " ")
+  local serviceWord
+  do
+    local bestS
+    for i = 1, #K.SERVICE_ROUTE do
+      local ss = bare:find(phrasePattern(K.SERVICE_ROUTE[i]))
+      if ss and (not bestS or ss < bestS) then bestS, serviceWord = ss, K.SERVICE_ROUTE[i] end
+    end
+  end
+
+  -- TCUI-027 (AD-13): implicit service offer. Runs only when no intent exists, so no other classification changes.
+  if not next(pos) and not group then
+    local subject = serviceWord ~= nil
+    for i = 1, #words do
+      if subject then break end
+      local word = words[i]   -- 2-letter aliases excluded ("bs" is also slang)
+      subject = #word > 2 and service[aliases[word]] == true and bare:find(phrasePattern(word)) ~= nil
+    end
+    if subject and hasPhrase(bare, K.OFFER_SIGNALS) and not hasPhrase(bare, K.OFFER_VETO)
+      and not K.QUESTION_STARTERS[bare:match("^%A*(%a+)") or ""] then
+      pos.WTS = 1
+      isService = true
+      offer = true
+    end
+  end
+
   -- Group-finder blocklist: chatter unless a WTS/WTB token is present.
   if not pos.WTS and not pos.WTB and group then pos.LF = nil end
 
@@ -185,17 +212,6 @@ function Parser.Classify(text)
     end
   end
   table.sort(ids)
-
-  -- TCUI-013: first service-route word on the link-stripped text.
-  local serviceWord
-  do
-    local bare = work:gsub(OPEN .. "[^" .. CLOSE .. "]*" .. CLOSE, " ")
-    local bestS
-    for i = 1, #K.SERVICE_ROUTE do
-      local ss = bare:find(phrasePattern(K.SERVICE_ROUTE[i]))
-      if ss and (not bestS or ss < bestS) then bestS, serviceWord = ss, K.SERVICE_ROUTE[i] end
-    end
-  end
 
   local hasLink = #links > 0
   local result = {
