@@ -188,6 +188,15 @@ local function build(child)
   note(tc, "Default view: Trade Only. Works even if Trade is hidden in chat windows.", 14, 96)
   y = y + 130 + 10
 
+  -- Whispers --------------------------------------------------------
+  local wh = newCard(child, y, "Whispers", 110)
+  label(wh, "Clear threads after", 14, 38)
+  place(wh, makeSlider(wh, 220, 5, 120, 1, function(v) return v .. " min" end,
+    function() return G().whisperExpireMinutes end,
+    function(v) set("whisperExpireMinutes", v) end), 160, 40)
+  note(wh, "Whisper threads are kept in memory only and cleared this long after you leave a city.", 14, 70)
+  y = y + 110 + 10
+
   -- Chat launcher button (cities) ----------------------------------
   local ln = newCard(child, y, "Chat launcher button (cities)", 120)
   place(ln, makeCheck(ln, "Show unseen-match badge / READY glow",

@@ -240,6 +240,41 @@ function SelfTest.RunSources()
   return Se.MatchKey(with.insert) ~= Se.MatchKey(without.insert)
 end
 
+-- TCUI-023: Whispers model on a SCRATCH instance with canned data. Never touches the live model or WhisperIO, so
+-- nothing is sent. Returns a boolean only; no name or message text is ever printed.
+function SelfTest.RunWhispers()
+  local Wh = ns.Whispers
+  if not (Wh and Wh.New) then return false end
+  local m = Wh.New({ expireSeconds = 900 })
+  local function rec(name, dir, now, canCreate)
+    return m:Record({ name = name, dir = dir, text = "test", now = now, epoch = 0, canCreate = canCreate })
+  end
+  if rec("Test Sender", "in", 1, false) or m.count ~= 0 then return false end
+  local t, isNew = rec("Test Sender", "in", 2, true)
+  if not (t and isNew and rec("Test-Sender", "in", 3, false) == t) then return false end
+  if m.count ~= 1 or #t.msgs ~= 2 or t.unread ~= 2 then return false end
+  if m:UnreadTotal() ~= 2 or m:UnreadTotal(function() return true end) ~= 0 then return false end
+  rec("Test Sender", "out", 4)
+  if t.unread ~= 0 or m:UnreadTotal() ~= 0 then return false end
+
+  m:Open("Other Person", { now = 5, ctx = { category = "SELLING", text = "test", at = 5, expiresAt = 100 } })
+  local o = m:List()[1]
+  if not (o and o ~= t and o.tag == "FEED" and m:ContextState(o, 99) == "LIVE") then return false end
+  if m:ContextState(o, 100) ~= "EXPIRED" or m:SetTag(o.key, "TRADE") then return false end
+
+  local pending = Wh.NewPending()
+  pending:Add(t.key, "a", "test", 10)
+  if pending:Confirm(t.key, "b") or not pending:Confirm(t.key, "a") then return false end
+  pending:Add(t.key, "a", "test", 10)
+  if #pending:Expire(14) ~= 0 or #pending:Expire(15) ~= 1 then return false end
+
+  -- city exit at 100, confirmed 10 s later: threads last 15 minutes from the exit
+  m:SetPresence(false, 100)
+  m:SetPresence(false, 110)
+  if #m:Tick(999) ~= 0 or m.count ~= 2 then return false end
+  return #m:Tick(1000) == 2 and m.count == 0
+end
+
 -- TCUI-025 (AD-11 5): tier order, and a built W.Overlay really reports root + tier on this engine.
 -- Returns ok, measured. measured = false when there is no client frame system to probe.
 local probeRoot, probePage
@@ -294,6 +329,8 @@ function SelfTest.Probes()
   out[#out + 1] = "Native suppression: " .. (ns.Capture.IsSuppressing() and "on" or "off")
   local st = ns.Capture.stats
   out[#out + 1] = ("Capture: seen %d \194\183 locked %d \194\183 chatter %d"):format(st.seen, st.locked, st.chatter)
+  local wio = ns.WhisperIO
+  out[#out + 1] = "Whispers: locked " .. (wio and wio.stats and tostring(wio.stats.locked) or "n/a")
   local okSend, why = ns.Channel.CanSend()
   out[#out + 1] = "CanSend: " .. (okSend and "yes" or ("no (" .. tostring(why) .. ")"))
   -- Hub probe (non-failing): live city/Trade state
@@ -425,17 +462,19 @@ function SelfTest.Run()
   local okRt, rte = pcall(SelfTest.RunRouting)
   local okSo, src = pcall(SelfTest.RunSources)
   local okL, lay, measured = pcall(SelfTest.RunLayering)
+  local okW, whi = pcall(SelfTest.RunWhispers)
   lay = okL and lay or false
+  whi = okW and whi or false
   rte, src = okRt and rte or false, okSo and src or false
   rel, adv, hub, chg = okR and rel or false, okA and adv or false, okH and hub or false, okC and chg or false
   skl = okS and skl or false
   local function word(b) return b and "PASS" or "FAIL" end
-  local line = ("TradeChatUI self-test: Parser %s (%d/%d) \194\183 TTL %s \194\183 Dedup %s \194\183 Buffer %s \194\183 Relevance %s \194\183 Advertiser %s \194\183 Hub %s \194\183 Changelog %s \194\183 Skills %s \194\183 Routing %s \194\183 Sources %s \194\183 Layering %s"):format(
+  local line = ("TradeChatUI self-test: Parser %s (%d/%d) \194\183 TTL %s \194\183 Dedup %s \194\183 Buffer %s \194\183 Relevance %s \194\183 Advertiser %s \194\183 Hub %s \194\183 Changelog %s \194\183 Skills %s \194\183 Routing %s \194\183 Sources %s \194\183 Layering %s \194\183 Whispers %s"):format(
     word(pOK), pN, pT, word(ttl), word(dedup), word(buf), word(rel), word(adv), word(hub), word(chg), word(skl), word(rte), word(src),
-    (lay and not measured) and "n/a" or word(lay))
+    (lay and not measured) and "n/a" or word(lay), word(whi))
   ns.Print(line)
   for _, p in ipairs(SelfTest.Probes()) do ns.Print("  " .. p) end
-  return pOK and ttl and dedup and buf and rel and adv and hub and chg and skl and rte and src and lay, line
+  return pOK and ttl and dedup and buf and rel and adv and hub and chg and skl and rte and src and lay and whi, line
 end
 
 ns.commands.test = function() SelfTest.Run() end

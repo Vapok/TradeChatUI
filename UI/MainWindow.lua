@@ -1,5 +1,5 @@
 -- UI/MainWindow.lua: main window shell (AD-01 sec 7.2, UX sec 2).
--- One named frame (TradeChatUIMainFrame), unified 5-tab strip, shared footer, first-run tip.
+-- One named frame (TradeChatUIMainFrame), unified 6-tab strip, shared footer, first-run tip.
 -- Pages plug in through MainWindow.RegisterPage(key, builder) so FeedPage / TradeChatPage / AdvertisePage
 -- never require changes here. Persists position, size and active tab ONLY (SC-9).
 local addonName, ns = ...
@@ -19,6 +19,7 @@ MW.TABS = {
   { key = "BUYING",     label = "Buying" },
   { key = "SERVICES",   label = "Services" },
   { key = "TRADE_CHAT", label = "Trade Chat" },
+  { key = "WHISPERS",   label = "Whispers" },
   { key = "ADVERTISE",  label = "Advertise" },
 }
 local TAB_INDEX = {}
@@ -27,6 +28,7 @@ for i, t in ipairs(MW.TABS) do TAB_INDEX[t.key] = i end
 local FOREVER_BG_TINT = { 0.95, 0.88, 0.78 }   -- AD-05 3.2 / G-1A: lighter Rock canvas
 local FOOTER_H = 52
 local FEED_TABS = { SELLING = true, BUYING = true, SERVICES = true }
+local COUNTED_TABS = { SELLING = true, BUYING = true, SERVICES = true, WHISPERS = true }
 local frame            -- built lazily
 local tabButtons = {}  -- key -> button
 local tabCounts = {}   -- key -> { unseen, total }
@@ -97,35 +99,64 @@ local function refreshTab(key)
   local b = tabButtons[key]
   if not b then return end
   b:SetActive(key == activeKey)
-  if FEED_TABS[key] then
+  if COUNTED_TABS[key] then
     local c = tabCounts[key]
     b:SetCount(c and c.unseen or 0, c and c.total or 0)
   end
   relayoutTabs()
 end
 
--- Deterministic width / label centring (AD-03 sec 4.2): pure function of label width + badge/pip slot.
+-- AD-09 sec 4: six tabs must fit the 760 px minimum window, so padding steps down before anything clips.
+local TAB_GAP, TAB_INSET = 3, 12
+local TAB_PADS = { 36, 24, 16 }
+local TAB_MIN, TAB_MIN_TIGHT = 78, 64
+
+-- Pure. tabs = { { label = labelWidth, slot = 0 | 14 | badgeWidth + 6 }, ... }; minWidth applies at pad 36.
+-- Returns pad, widths, rightEdge: the first pad whose strip ends 12 px inside the window, else the last.
+function MW.TabLayout(tabs, frameWidth, minWidth)
+  local full = minWidth or TAB_MIN
+  local limit = (tonumber(frameWidth) or 0) - TAB_INSET
+  local pad, widths, rightEdge
+  for i, p in ipairs(TAB_PADS) do
+    local min = i == 1 and full or math.min(full, TAB_MIN_TIGHT)
+    pad, widths, rightEdge = p, {}, TAB_INSET
+    for n, t in ipairs(tabs) do
+      widths[n] = math.max(min, math.ceil((t.label or 0) + p + (t.slot or 0)))
+      rightEdge = rightEdge + widths[n] + (n > 1 and TAB_GAP or 0)
+    end
+    if rightEdge <= limit then break end
+  end
+  return pad, widths, rightEdge
+end
+
+-- Deterministic width / label centring (AD-03 sec 4.2). Widths come from MW.TabLayout; a button is only
+-- touched when its width, slot or active state changed.
 relayoutTabs = function()
-  local prev
+  local buttons, tabs = {}, {}
   for _, def in ipairs(MW.TABS) do
     local t = tabButtons[def.key]
     if t then
       local badge, pip = t.Badge, t.Dot
       local slot = (badge and badge:IsShown() and (badge:GetWidth() + 6)) or (pip and pip:IsShown() and 14) or 0
-      if atlasTabs then
-        local labelW = t.Text:GetStringWidth() or 0
-        t:SetWidth(math.max(78, math.ceil(labelW + 36 + slot)))
-        t.Text:ClearAllPoints()
-        t.Text:SetPoint("CENTER", t, "CENTER", -slot / 2, t.active and 0 or -2)
-        t:ClearAllPoints()
-        if prev then t:SetPoint("TOPLEFT", prev, "TOPRIGHT", 3, 0)
-        else t:SetPoint("TOPLEFT", tabStrip, "TOPLEFT", 0, 0) end
-      else
-        t:SetWidth(math.max(110, (t.Label:GetStringWidth() or 0) + 24 + slot))
-        t.Label:ClearAllPoints()
-        t.Label:SetPoint("CENTER", t, "CENTER", -slot / 2, 0)
-      end
-      prev = t
+      local text = atlasTabs and t.Text or t.Label
+      buttons[#buttons + 1] = t
+      tabs[#tabs + 1] = { label = text:GetStringWidth() or 0, slot = slot }
+    end
+  end
+  local frameW = frame and frame:GetWidth() or 0
+  if frameW <= 0 then frameW = DEFAULT_W end
+  local _, widths = MW.TabLayout(tabs, frameW)
+  for i, t in ipairs(buttons) do
+    local slot = tabs[i].slot
+    if t.layoutW ~= widths[i] then
+      t.layoutW = widths[i]
+      t:SetWidth(widths[i])
+    end
+    if t.layoutSlot ~= slot or t.layoutActive ~= t.active then
+      t.layoutSlot, t.layoutActive = slot, t.active
+      local text = atlasTabs and t.Text or t.Label
+      text:ClearAllPoints()
+      text:SetPoint("CENTER", t, "CENTER", -slot / 2, (atlasTabs and not t.active) and -2 or 0)
     end
   end
 end
@@ -202,6 +233,7 @@ end
 
 local function buildAtlasTabs(strip)
   if not hasAtlas(strip) then return false end
+  local prev
   for i, def in ipairs(MW.TABS) do
     local t = CreateFrame("Button", nil, strip)
     t:SetHeight(32)
@@ -229,7 +261,10 @@ local function buildAtlasTabs(strip)
     end
     t:SetScript("OnClick", function(self) MW.SelectTab(self.key) end)
     t:SetActive(false)
+    if prev then t:SetPoint("TOPLEFT", prev, "TOPRIGHT", 3, 0)
+    else t:SetPoint("TOPLEFT", strip, "TOPLEFT", 0, 0) end
     tabButtons[def.key] = t
+    prev = t
   end
   atlasTabs = true
   return true
@@ -669,6 +704,7 @@ MW.WELCOME_COPY = {
   "Services \226\128\148 Crafting and class services, offers (WTS / LFW) and requests (LF / WTB).",
   "All | Relevant \226\128\148 Relevant keeps only rows that fit you; matches are gold in All.",
   "Trade Chat - the live Trade scroll with a compose bar, quiet by default.",
+  "Whispers - one thread per player. Kept in memory only and cleared a while after you leave a city.",
   "Advertise - post your own ad. The game requires a real click, so nothing is ever auto-sent.",
   "Trade is hidden from your regular chat tabs by default. Untick Hide Trade in chat windows at the bottom to bring it back.",
 }
@@ -699,6 +735,7 @@ local WELCOME_ICONS = {
   "Interface\\Icons\\INV_Misc_Note_01",
   "check",
   "Interface\\ChatFrame\\UI-ChatIcon-Chat-Up",
+  "Interface\\Icons\\INV_Letter_15",
   "medallion",
 }
 
@@ -966,6 +1003,7 @@ function MW.Create()
   f.PageArea:SetPoint("BOTTOMRIGHT", f.Footer, "TOPRIGHT", 0, 8)
 
   buildTabs(f)
+  f:HookScript("OnSizeChanged", function() relayoutTabs() end)
 
   -- Resize grip
   local grip = CreateFrame("Button", nil, f)
@@ -989,6 +1027,7 @@ function MW.Create()
       MW.SelectTab(windowDB().tab or "SELLING")
     end
     if not ns.G().firstRunDone then self.Tip:Show() end
+    relayoutTabs()   -- label widths are reliable once shown
     syncSuppressBox()
     if ns.Bus then ns.Bus:Fire("TCUI_WINDOW_SHOWN") end
   end)

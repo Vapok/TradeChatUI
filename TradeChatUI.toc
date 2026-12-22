@@ -26,12 +26,15 @@ Profile\Relevance.lua
 Profile\Scanner.lua
 Advertise\Advertiser.lua
 Advertise\Sources.lua
+Engine\Whispers.lua
+Engine\WhisperIO.lua
 UI\Widgets.lua
 UI\Native.lua
 UI\MainWindow.lua
 UI\FeedRow.lua
 UI\FeedPage.lua
 UI\TradeChatPage.lua
+UI\WhispersPage.lua
 UI\AdvertisePage.lua
 UI\Options.lua
 UI\Watchlist.lua
