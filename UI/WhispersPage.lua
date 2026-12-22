@@ -1,7 +1,8 @@
 -- UI/WhispersPage.lua: "Whispers" tab (AD-09 3.8, Addendum A.4/A.5, UX 14.2-14.5; TCUI-023).
--- Page shell, thread list, empty state and thread view (header, listing bar, scrollback). Reply bar and actions
--- come later. Memory only: nothing about a whisper is saved. The list holds thread KEYS; the log holds the shown
--- thread's messages and drops them when its DataProvider is replaced. Events are handled while the page is hidden too.
+-- Page shell, thread list, empty state, thread view (header, listing bar, scrollback) and reply bar. Actions come
+-- later. Memory only: nothing about a whisper is saved, so drafts and failure lines last for the session at most.
+-- The list holds thread KEYS; the log holds the shown thread's messages and drops them when its DataProvider is
+-- replaced. Events are handled while the page is hidden too.
 local addonName, ns = ...
 
 local W = ns.W
@@ -22,6 +23,18 @@ local FEED_ACCENT = { 0.424, 0.706, 0.910 }        -- #6CB4E8
 local BUBBLE_SHARE, BUBBLE_INDENT = 0.86, 0.14
 local ROW_CHROME = 26                              -- meta line and padding around a message body
 local LINE_MIN = 12
+local FAIL_CHROME = 10                             -- padding around a failure line
+local FAIL_MAX = 5                                 -- failure lines kept per thread
+local FAIL_RGB = { 1, 0.416, 0.353 }               -- #FF6A5A
+local MAX_VISIBLE = 255
+local BACK_LINE = "Your message is back in the reply box."
+local UP_LINE = "Press Up to get your message back."
+local NO_ROOM_LINE = "No room left in this reply for that link."
+local PROBLEMS = {
+  EMPTY = "Type a message first.",
+  TOO_LONG = "The message is over 255 characters.",
+  TOO_MANY_BYTES = "The message has too much link data to send.",
+}
 
 local PILLS = {
   SNOOZED = { label = "Snoozed", rgb = { 0.663, 0.612, 0.510 }, why = "You snoozed this player." },
@@ -33,6 +46,9 @@ WhispersPage.PILLS = PILLS
 
 local page          -- built page frame (nil until first shown)
 local selectedKey   -- held by thread key, never by row index, so a re-sort cannot move it
+local drafts = {}   -- thread key -> unsent reply text
+local failures = {} -- thread key -> { { d = "fail", x = line, after = message|nil }, ... }, oldest first
+local sending       -- { key, failed } while our Send call is on the stack
 
 ----------------------------------------------------------------------
 -- Pure helpers (unit-testable)
@@ -166,6 +182,20 @@ function WhispersPage.ContextModel(ctx, expired, now)
   }
 end
 
+-- Reply box state: visible length, why it cannot be sent (nil when it can) and the counter's colour token.
+function WhispersPage.ComposeState(text)
+  local t = ns.Util.Trim(type(text) == "string" and text or "")
+  local n = ns.Util.VisibleLen(t)
+  local problem
+  if t == "" then problem = "EMPTY"
+  elseif n > MAX_VISIBLE then problem = "TOO_LONG"
+  elseif not ns.Util.FitsChatBytes(t) then problem = "TOO_MANY_BYTES" end
+  local token = "positive"
+  if problem == "TOO_LONG" or problem == "TOO_MANY_BYTES" then token = "negative"
+  elseif n > 200 then token = "warning" end
+  return n, problem, token
+end
+
 ----------------------------------------------------------------------
 -- State
 ----------------------------------------------------------------------
@@ -186,6 +216,12 @@ end
 
 function WhispersPage.Selected()
   return selectedKey
+end
+
+-- The unsent reply of a thread. The box is authoritative for the thread it is showing.
+function WhispersPage.Draft(key)
+  if page and key and page.boxKey == key then return page.Box:GetText() or "" end
+  return key and drafts[key] or ""
 end
 
 local function updateBadge(m)
@@ -378,7 +414,7 @@ local function messageHeight(p, msg)
     local fs = p.Measure
     fs:SetWidth(p.textW)
     fs:SetText(msg.x)
-    h = math.max(LINE_MIN, math.ceil(fs:GetStringHeight() or 0)) + ROW_CHROME
+    h = math.max(LINE_MIN, math.ceil(fs:GetStringHeight() or 0)) + (msg.d == "fail" and FAIL_CHROME or ROW_CHROME)
     fs:SetText("")
     cache[msg] = h
   end
@@ -402,6 +438,18 @@ end
 
 -- Incoming sits left with a class-colour bar; mine is indented with a warm wash and says "You".
 local function paintMessage(p, row, msg)
+  if msg.d == "fail" then
+    row.Wash:Hide()
+    row.Bar:Hide()
+    row.Who:SetText("")
+    row.Time:SetText("")
+    row.Body:ClearAllPoints()
+    row.Body:SetPoint("TOPLEFT", row, "TOPLEFT", 16, -4)
+    row.Body:SetWidth(p.textW)
+    row.Body:SetText(msg.x)
+    row.Body:SetTextColor(FAIL_RGB[1], FAIL_RGB[2], FAIL_RGB[3], 1)
+    return
+  end
   local mine = msg.d == "out"
   local indent = mine and math.floor(p.rowW * BUBBLE_INDENT) or 8
   local thread = p.logThread
@@ -470,6 +518,30 @@ local function markRead(p)
   forEachRow(p, paintRow)
 end
 
+-- The thread's messages with its failure lines, each after the message that was newest when the send failed.
+-- A line whose message was dropped by the cap goes with it.
+local function logRecords(thread)
+  if not thread then return {} end
+  local lines = failures[thread.key]
+  if not lines then return thread.msgs end
+  local out, kept = {}, {}
+  local function after(msg)
+    for i = 1, #lines do
+      if lines[i].after == msg then
+        out[#out + 1] = lines[i]
+        kept[#kept + 1] = lines[i]
+      end
+    end
+  end
+  after(nil)
+  for i = 1, #thread.msgs do
+    out[#out + 1] = thread.msgs[i]
+    after(thread.msgs[i])
+  end
+  failures[thread.key] = kept[1] and kept or nil
+  return out
+end
+
 local function newLog(p, msgs)
   local dp = CreateDataProvider()
   p.items = {}
@@ -487,10 +559,14 @@ end
 local function appendLog(p, msgs)
   local items = p.items
   local cache = heights[p.logKey or ""]
-  while items[1] and items[1].msg ~= msgs[1] do   -- the message cap dropped the oldest
-    local data = table.remove(items, 1)
-    if cache then cache[data.msg] = nil end
-    p.provider:Remove(data)
+  local keep = {}
+  for i = 1, #msgs do keep[msgs[i]] = true end
+  for i = #items, 1, -1 do   -- the message and failure-line caps drop the oldest
+    if not keep[items[i].msg] then
+      local data = table.remove(items, i)
+      if cache then cache[data.msg] = nil end
+      p.provider:Remove(data)
+    end
   end
   local added = 0
   for i = #items + 1, #msgs do
@@ -513,10 +589,10 @@ local function refreshLog(p, thread, stick)
     p.builtW = p.textW
   end
   if same and not resized then
-    added = appendLog(p, thread.msgs)
+    added = appendLog(p, logRecords(thread))
   elseif resized or thread ~= p.logThread or not p.provider then
     p.logThread, p.logKey = thread, thread and thread.key or nil
-    newLog(p, thread and thread.msgs or {})
+    newLog(p, logRecords(thread))
   end
   local follow, count = WhispersPage.FollowDecision(stick or not same, p.newCount, added)
   p.newCount = count
@@ -587,6 +663,140 @@ local function paintContext(p, thread)
 end
 
 ----------------------------------------------------------------------
+-- Reply bar
+----------------------------------------------------------------------
+local function updateCompose(p)
+  local n, problem, token = WhispersPage.ComposeState(p.Box:GetText())
+  p.Counter:SetText(n .. " / " .. MAX_VISIBLE)
+  W.SetColor(p.Counter, token)
+  p.problem, p.canSend = problem, problem == nil
+  p.Send:SetEnabled(p.canSend)
+end
+
+local function setReply(p, text)
+  p.Box:SetText(text)
+  p.Box:SetCursorPosition(#text)
+  updateCompose(p)
+end
+
+-- Keeps the box text under its thread. A thread that no longer exists keeps nothing.
+local function saveDraft(p)
+  local key = p and p.boxKey
+  if not key then return end
+  local m = model()
+  local text = p.Box:GetText() or ""
+  drafts[key] = (m and m:Get(key) and text ~= "") and text or nil
+end
+
+-- Points the reply box at a thread, swapping drafts when the thread changes.
+local function bindReply(p, thread)
+  local key = thread and thread.key or nil
+  if key == p.boxKey then return end
+  saveDraft(p)
+  p.boxKey, p.recall = key, nil
+  if p.Box.Placeholder then p.Box.Placeholder:SetText(thread and ("Reply to " .. thread.name .. "...") or "") end
+  setReply(p, key and drafts[key] or "")
+end
+
+-- Writes the one line for a failed send and puts the text back where it cannot replace anything newer.
+local function noteFailure(key, msg, text)
+  local m = model()
+  local thread = m and key and m:Get(key)
+  if not thread then return end
+  local line = msg or "Not delivered."
+  if not line:find("[%.!%?]$") then line = line .. "." end
+  if text and text ~= "" then
+    local current = ns.Util.Trim(WhispersPage.Draft(key))
+    if current == "" then
+      if page and page.boxKey == key then setReply(page, text) else drafts[key] = text end
+      line = line .. " " .. BACK_LINE
+    elseif current == text then
+      line = line .. " " .. BACK_LINE
+    else
+      line = line .. " " .. UP_LINE
+    end
+  end
+  local lines = failures[key] or {}
+  failures[key] = lines
+  lines[#lines + 1] = { d = "fail", x = line, after = thread.msgs[#thread.msgs] }
+  while #lines > FAIL_MAX do table.remove(lines, 1) end
+end
+
+-- Only from Enter or the Send click. The box is cleared only once the send is on its way.
+local function doSend(p)
+  local m = model()
+  local thread = m and p.boxKey and m:Get(p.boxKey)
+  if not thread then return end
+  local text = p.Box:GetText() or ""
+  if select(2, WhispersPage.ComposeState(text)) then return end
+  local key = thread.key
+  local call = { key = key }
+  sending = call
+  local ok, _, msg = ns.WhisperIO.Send(thread.name, text)
+  sending = nil
+  if ok then
+    drafts[key], p.recall = nil, nil
+    setReply(p, "")
+    p.Box:ClearFocus()
+    return
+  end
+  -- a failure raised by the call has already written its line through TCUI_WHISPER_SEND_RESULT
+  if not call.failed then noteFailure(key, msg, ns.Util.Trim(text)) end
+  WhispersPage.Sync()
+end
+
+-- Up and Down walk this thread's sent replies; Down past the newest returns what was being typed.
+local function recallSent(p, arrow)
+  local m = model()
+  local thread = m and p.boxKey and m:Get(p.boxKey)
+  local sent = thread and thread.sent
+  if not (sent and #sent > 0) then return end
+  local r = p.recall
+  local text
+  if arrow == "UP" then
+    if not r or r.index > #sent then
+      r = { index = #sent + 1, stash = p.Box:GetText() or "" }
+      p.recall = r
+    end
+    if r.index <= 1 then return end
+    r.index = r.index - 1
+    text = sent[r.index]
+  elseif arrow == "DOWN" then
+    if not r or r.index > #sent then return end
+    r.index = r.index + 1
+    text = sent[r.index] or r.stash
+  end
+  if text then setReply(p, text) end
+end
+
+local function buildCompose(p)
+  local bar = p.ComposeBar
+  local send = W.Button(bar, "Send", "primary", 82, 34)
+  send:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 0, 0)
+  if send.SetMotionScriptsWhileDisabled then send:SetMotionScriptsWhileDisabled(true) end
+  p.Send = send
+
+  -- no visible or byte limit on the box: over-limit text must show as over limit, never be cut
+  local box = W.EditBox(bar, 200, 34, "Reply...")
+  box:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT", 0, 0)
+  box:SetPoint("BOTTOMRIGHT", send, "BOTTOMLEFT", -6, 0)
+  box:SetTextInsets(8, 70, 0, 0)
+  if box.SetAltArrowKeyMode then box:SetAltArrowKeyMode(false) end
+  p.Box = box
+  p.Counter = W.Text(box, "caption", "", "RIGHT", "positive")
+  p.Counter:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", -8, 4)
+
+  box:SetScript("OnEnterPressed", function() doSend(p) end)
+  box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+  box:SetScript("OnArrowPressed", function(_, arrow) recallSent(p, arrow) end)
+  box:HookScript("OnTextChanged", function() updateCompose(p) end)
+  send:SetScript("OnClick", function() doSend(p) end)
+  W.AttachTooltip(send, function() return p.canSend and "Send" or "Can't send" end,
+    function() return p.canSend and "" or PROBLEMS[p.problem] or "" end)
+  updateCompose(p)
+end
+
+----------------------------------------------------------------------
 -- View
 ----------------------------------------------------------------------
 local function emptyMinutes()
@@ -630,6 +840,8 @@ local function applyLayout(p)
   p.ContextBar:SetPoint("TOPRIGHT", p.View, "TOPRIGHT", 0, -L.ctxTop)
   p.ContextBar:SetHeight(L.ctxH)
   p.ComposeBar:SetHeight(L.composeH)
+  p.Send:SetSize(L.sendW, L.composeH)
+  p.Box:SetHeight(L.composeH)
   p.LogWell:ClearAllPoints()
   p.LogWell:SetPoint("TOPLEFT", p.View, "TOPLEFT", 0, -L.logTop)
   p.LogWell:SetPoint("BOTTOMRIGHT", p.View, "BOTTOMRIGHT", 0, L.logBottom)
@@ -639,7 +851,7 @@ local function applyLayout(p)
   return changedRows
 end
 
--- Everything right of the list, for the selected thread. Later chunks add its actions and reply bar.
+-- Everything right of the list, for the selected thread. A later chunk adds its actions.
 local function showThread(p)
   local m = model()
   local thread = m and selectedKey and m:Get(selectedKey) or nil
@@ -647,6 +859,7 @@ local function showThread(p)
   paintContext(p, thread)
   applyLayout(p)   -- the log starts below the listing bar when there is one
   paintHeader(p, thread)
+  bindReply(p, thread)
   refreshLog(p, thread, stick)
   markRead(p)
 end
@@ -873,6 +1086,7 @@ local function buildView(p)
   p.ComposeBar = CreateFrame("Frame", nil, v)
   p.ComposeBar:SetPoint("BOTTOMLEFT", v, "BOTTOMLEFT", 0, 0)
   p.ComposeBar:SetPoint("BOTTOMRIGHT", v, "BOTTOMRIGHT", 0, 0)
+  buildCompose(p)
 end
 
 local function buildEmpty(p)
@@ -918,7 +1132,15 @@ local function buildPage(container)
       self.ticker = C_Timer.NewTicker(AGE_TICK, tick)
     end
   end)
-  p:SetScript("OnHide", stopTicker)
+  p:SetScript("OnHide", function(self)
+    stopTicker(self)
+    saveDraft(self)
+    self.Box:ClearFocus()
+  end)
+  function p:OnTabHidden()
+    saveDraft(self)
+    self.Box:ClearFocus()
+  end
   -- MainWindow hook: the page is visible by now, so a first selection can be made.
   function p:OnTabShown()
     applyLayout(self)
@@ -941,10 +1163,27 @@ if ns.WhisperIO then
   end)
 end
 
+-- A purged thread leaves nothing behind: draft, failure lines, row heights and the text in the box.
+local function release(key)
+  heights[key], drafts[key], failures[key] = nil, nil, nil
+  if page and page.boxKey == key then
+    page.boxKey, page.recall = nil, nil
+    setReply(page, "")
+    page.Box:ClearFocus()   -- typing must not carry over to the thread selected next
+  end
+end
+
 ns.Bus:Register("TCUI_WHISPERS_CHANGED", WhispersPage, function(kind, key)
-  if kind == "expired" or kind == "evicted" then heights[key] = nil end
+  if kind == "expired" or kind == "evicted" then release(key) end
   WhispersPage.Sync()
 end)
+ns.Bus:Register("TCUI_WHISPER_SEND_RESULT", WhispersPage, function(key, ok, _, msg, text)
+  if ok then return end
+  if sending and sending.key == key then sending.failed = true end
+  noteFailure(key, msg, text)
+  WhispersPage.Sync()
+end)
+ns.Bus:Register("TCUI_WINDOW_HIDDEN", WhispersPage, function() saveDraft(page) end)
 ns.Bus:Register("TCUI_WINDOW_SHOWN", WhispersPage, function() WhispersPage.Sync() end)
 -- Snooze and Unsnooze arrive as a Store rescore.
 ns.Bus:Register("TCUI_LISTINGS_CHANGED", WhispersPage, function(kind)
@@ -953,6 +1192,29 @@ end)
 ns.Bus:Register("TCUI_SETTINGS_CHANGED", WhispersPage, function(path)
   if path == "whisperExpireMinutes" or path == "*" then WhispersPage.Sync() end
 end)
+
+----------------------------------------------------------------------
+-- Shift-click link insertion, as on the other pages: only into our box while it is visible and focused, and the
+-- whole link or nothing.
+----------------------------------------------------------------------
+local function onInsertLink(link)
+  local box = page and page.Box
+  if not (box and type(link) == "string" and box:IsVisible() and box:HasFocus()) then return end
+  if not ns.Util.FitsChatBytes((box:GetText() or "") .. link) then
+    ns.Print(NO_ROOM_LINE)
+    return
+  end
+  box:Insert(link)
+end
+
+if rawget(_G, "hooksecurefunc") then
+  local util = rawget(_G, "ChatFrameUtil")
+  if type(util) == "table" and util.InsertLink then
+    hooksecurefunc(util, "InsertLink", onInsertLink)
+  elseif rawget(_G, "ChatEdit_InsertLink") then
+    hooksecurefunc("ChatEdit_InsertLink", onInsertLink)
+  end
+end
 
 if ns.MainWindow and ns.MainWindow.RegisterPage then
   ns.MainWindow.RegisterPage("WHISPERS", function(container) return buildPage(container) end)
