@@ -1,6 +1,6 @@
 -- UI/WhispersPage.lua: "Whispers" tab (AD-09 3.8, Addendum A.4/A.5, UX 14.2-14.5; TCUI-023).
--- Page shell, thread list, empty state, thread view (header, listing bar, scrollback) and reply bar. Actions come
--- later. Memory only: nothing about a whisper is saved, so drafts and failure lines last for the session at most.
+-- Page shell, thread list, empty state, thread view (header, listing bar, scrollback), reply bar, and the Invite,
+-- Snooze and Close actions. Memory only: nothing about a whisper is saved, so drafts and failure lines last for the session at most.
 -- The list holds thread KEYS; the log holds the shown thread's messages and drops them when its DataProvider is
 -- replaced. Events are handled while the page is hidden too.
 local addonName, ns = ...
@@ -248,6 +248,17 @@ local function pressRow(row, down)
   row.Content:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", d, -d)
 end
 
+-- Hover swaps the age for the close button.
+local function showRowClose(row, on)
+  row.Close:SetShown(on)
+  row.Age:SetShown(not on)
+end
+
+-- The close button takes the mouse from its row, so "left" means outside the whole row.
+local function overRow(row)
+  return row.IsMouseOver and row:IsMouseOver() and true or false
+end
+
 local function buildRow(row)
   W.RowArt(row, { wash = false })
 
@@ -272,17 +283,37 @@ local function buildRow(row)
   row.Snippet = W.Text(box, "caption", "", "LEFT", "textMuted")
   row.Snippet:SetWordWrap(false)
 
+  local close = W.CloseButton(box, function() WhispersPage.AskClose(row.key) end)
+  close:SetSize(15, 15)
+  close.X:SetSize(9, 9)
+  close:Hide()
+  W.AttachTooltip(close, "Close thread", nil, "ANCHOR_RIGHT")
+  close:HookScript("OnLeave", function()
+    if overRow(row) then return end
+    row:SetHover(false)
+    showRowClose(row, false)
+  end)
+  row.Close = close
+
   row:SetScript("OnClick", function(self) WhispersPage.Select(self.key) end)
   row:SetScript("OnMouseDown", function(self) pressRow(self, true) end)
   row:SetScript("OnMouseUp", function(self) pressRow(self, false) end)
   row:HookScript("OnEnter", function(self)
+    showRowClose(self, true)
     if not (self.why and GameTooltip) then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     GameTooltip:SetText(self.whyTitle, 1, 0.82, 0)
     GameTooltip:AddLine(self.why, 0.95, 0.9, 0.81, true)
     GameTooltip:Show()
   end)
-  row:HookScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+  row:HookScript("OnLeave", function(self)
+    if overRow(self) then
+      self:SetHover(true)
+    else
+      showRowClose(self, false)
+    end
+    if GameTooltip then GameTooltip:Hide() end
+  end)
 end
 
 local function markSelected(row)
@@ -302,6 +333,8 @@ local function paintRow(row)
   row.Age:ClearAllPoints()
   row.Age:SetPoint("TOPRIGHT", row.Content, "TOPRIGHT", -8, y1)
   row.Age:SetText(r.age)
+  row.Close:ClearAllPoints()
+  row.Close:SetPoint("TOPRIGHT", row.Content, "TOPRIGHT", -8, y1)
   row.Name:ClearAllPoints()
   row.Name:SetPoint("TOPLEFT", row.Content, "TOPLEFT", 9, y1)
   row.Name:SetPoint("RIGHT", row.Age, "LEFT", -6, 0)
@@ -349,6 +382,7 @@ local function resetRow(row)
   if row.Content then
     row.Name:SetText("")
     row.Snippet:SetText("")
+    showRowClose(row, false)
     pressRow(row, false)
   end
 end
@@ -588,9 +622,11 @@ local function refreshLog(p, thread, stick)
     heights = {}
     p.builtW = p.textW
   end
-  if same and not resized then
+  local drop = p.dropLog   -- a purge: pooled rows must hold no message, so start a new provider
+  p.dropLog = nil
+  if same and not resized and not drop then
     added = appendLog(p, logRecords(thread))
-  elseif resized or thread ~= p.logThread or not p.provider then
+  elseif drop or resized or thread ~= p.logThread or not p.provider then
     p.logThread, p.logKey = thread, thread and thread.key or nil
     newLog(p, logRecords(thread))
   end
@@ -638,6 +674,13 @@ local function paintHeader(p, thread)
   p.ThreadMeta:SetPoint("RIGHT", p.Actions, "LEFT", -8, 0)
   p.ThreadMeta:SetText(WhispersPage.ActivityText(thread, ns.Clock()))
   p.ThreadMeta:SetShown(not L.compact)
+
+  if thread then
+    local can, why = ns.WhisperIO.CanInvite(thread.name)
+    p.Invite.why = why
+    p.Invite:SetEnabled(can)
+    p.Snooze:SetText(WhispersPage.IsSnoozed(thread.key) and "Unsnooze" or "Snooze")
+  end
 end
 
 local function paintContext(p, thread)
@@ -797,6 +840,166 @@ local function buildCompose(p)
 end
 
 ----------------------------------------------------------------------
+-- Close confirmation (AD-09 3.9, AD-11): a MODAL overlay over the page. Every way out except "Close thread" is Keep.
+----------------------------------------------------------------------
+local function welcomeShown()
+  local MW = ns.MainWindow
+  local f = MW and MW.GetFrame and MW.GetFrame()
+  return f and f.Tip and f.Tip:IsShown() and true or false
+end
+
+-- restore: give the reply box its focus back, but only while it still shows the thread it showed before.
+local function dismissClose(p, restore)
+  local d = p and p.CloseDialog
+  if not (d and d.key) then return end
+  local had, boxKey = d.hadFocus, d.boxKey
+  d.key, d.hadFocus, d.boxKey = nil, nil, nil
+  d.Body:SetText("")
+  d.KeyBox:ClearFocus()
+  d:Hide()
+  if restore and had and boxKey and p.boxKey == boxKey and pageVisible() and not welcomeShown() then
+    p.Box:SetFocus()
+  end
+end
+
+-- Asks before closing a thread. It does not select it.
+function WhispersPage.AskClose(key)
+  local p, m = page, model()
+  local thread = m and key and m:Get(key)
+  if not (p and thread and pageVisible()) then return false end
+  local d = p.CloseDialog
+  if d.key then return false end
+  if GameTooltip then GameTooltip:Hide() end
+  d.key, d.boxKey, d.hadFocus = key, p.boxKey, p.Box:HasFocus() and true or false
+  d.Body:SetText(thread.name .. ": the messages in this thread are deleted. A new whisper starts over.")
+  d:Show()
+  d.KeyBox:SetFocus()
+  return true
+end
+
+local function confirmClose(p)
+  local key, m = p.CloseDialog.key, model()
+  dismissClose(p, false)
+  if key and m and m:Close(key) then ns.Bus:Fire("TCUI_WHISPERS_CHANGED", "closed", key) end
+end
+
+local function buildCloseDialog(p)
+  local host = W.Overlay(p, "MODAL", { dismissOnHide = true })
+  host:SetAllPoints(p)
+  local card = W.Card(host, "Close this thread?")
+  card:SetSize(340, 128)
+  card:SetPoint("CENTER", host, "CENTER", 0, 0)
+  card:EnableMouse(true)
+  W.Backing(card)
+  host.Card = card
+  host.Body = W.Text(card, "body", "", "LEFT", "text")
+  host.Body:SetPoint("TOPLEFT", card, "TOPLEFT", 14, -36)
+  host.Body:SetPoint("TOPRIGHT", card, "TOPRIGHT", -14, -36)
+  host.Body:SetWordWrap(true)
+  host.Ok = W.Button(card, "Close thread", "primary", 110, 24)
+  host.Ok:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -14, 10)
+  host.Keep = W.Button(card, "Keep", "secondary", 80, 24)
+  host.Keep:SetPoint("RIGHT", host.Ok, "LEFT", -8, 0)
+  host.Ok:SetScript("OnClick", function() confirmClose(p) end)
+  host.Keep:SetScript("OnClick", function() dismissClose(p, true) end)
+
+  -- invisible, only there to hear Esc: the frame is unnamed, so UISpecialFrames cannot be used
+  local keys = CreateFrame("EditBox", nil, card)
+  keys:SetSize(1, 1)
+  keys:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 8, 8)
+  keys:SetAutoFocus(false)
+  local font = rawget(_G, "ChatFontNormal")
+  if font then keys:SetFontObject(font) end
+  keys:SetAlpha(0)
+  keys.isOverlayInput = true
+  keys:SetScript("OnEscapePressed", function() dismissClose(p, true) end)
+  keys:SetScript("OnEnterPressed", function() end)
+  keys:SetScript("OnTextChanged", function(self)
+    if (self:GetText() or "") ~= "" then self:SetText("") end
+  end)
+  host.KeyBox = keys
+  host:HookScript("OnHide", function(self) self.key, self.hadFocus, self.boxKey = nil, nil, nil end)
+  p.CloseDialog = host
+end
+
+----------------------------------------------------------------------
+-- Header actions
+----------------------------------------------------------------------
+local function selectedThread()
+  local m = model()
+  return m and selectedKey and m:Get(selectedKey) or nil
+end
+
+local function inviteTip()
+  local thread = selectedThread()
+  local name = thread and thread.name or "this player"
+  local why = page and page.Invite.why
+  if why == "SELF" then return "You can't invite yourself." end
+  if why == "GROUPED" then return name .. " is already in your group." end
+  if why == "NOT_ALLOWED" then return "You can't invite right now. Only a group leader or assistant can." end
+  if why then return "There is no player to invite." end
+  if ns.WhisperIO.INVITE_ROUTE == "DIRECT" then return "Sends " .. name .. " a group invite." end
+  return "Puts /invite " .. ns.Names.ToServer(name) .. " in the chat box. Press Enter to send it."
+end
+
+-- Synchronous from the click, as the invite call requires.
+local function doInvite()
+  local thread = selectedThread()
+  if not thread then return end
+  local ok, why = ns.WhisperIO.Invite(thread.name)
+  if ok then return end
+  if why == "ERROR" then ns.Print("Could not invite " .. thread.name .. ".") end
+  WhispersPage.Sync()   -- the group may have changed since the button was painted
+end
+
+-- Same Store calls and duration as the Feed; the "rescore" they fire repaints both pages.
+local function toggleSnooze()
+  local thread = selectedThread()
+  if not thread then return end
+  if WhispersPage.IsSnoozed(thread.key) then
+    ns.Store.Unsnooze(thread.key)
+  else
+    ns.Store.Snooze(thread.key, ns.G().snoozeMinutes)
+  end
+end
+
+local function snoozeTip()
+  local thread = selectedThread()
+  if thread and WhispersPage.IsSnoozed(thread.key) then
+    return "Shows their Feed listings again and counts their whispers as unread."
+  end
+  return string.format("Hides their Feed listings and leaves their whispers out of the unread count for %d minutes.",
+    (ns.G and ns.G().snoozeMinutes) or 30)
+end
+
+local function buildActions(p)
+  p.CloseButton = W.Button(p.Actions, "Close", "secondary", 68, 26)
+  p.CloseButton:SetPoint("TOPRIGHT", p.Actions, "TOPRIGHT", 0, 0)
+  p.CloseButton:SetScript("OnClick", function() WhispersPage.AskClose(selectedKey) end)
+  p.Snooze = W.Button(p.Actions, "Snooze", "secondary", 92, 26)
+  p.Snooze:SetScript("OnClick", toggleSnooze)
+  W.AttachTooltip(p.Snooze, function() return p.Snooze:GetText() end, snoozeTip)
+  p.Invite = W.Button(p.Actions, "Invite", "secondary", 74, 26)
+  if p.Invite.SetMotionScriptsWhileDisabled then p.Invite:SetMotionScriptsWhileDisabled(true) end
+  p.Invite:SetScript("OnClick", doInvite)
+  W.AttachTooltip(p.Invite, "Invite", inviteTip)
+end
+
+-- Widths and gaps fill Layout().actionsW exactly.
+local function layoutActions(p, L)
+  local gap, invite, snooze, close = 6, 74, 92, 68
+  if L.compact then gap, invite, snooze, close = 4, 66, 86, 60 end
+  p.Actions:SetSize(L.actionsW, L.buttonH)
+  p.CloseButton:SetSize(close, L.buttonH)
+  p.Snooze:SetSize(snooze, L.buttonH)
+  p.Snooze:ClearAllPoints()
+  p.Snooze:SetPoint("RIGHT", p.CloseButton, "LEFT", -gap, 0)
+  p.Invite:SetSize(invite, L.buttonH)
+  p.Invite:ClearAllPoints()
+  p.Invite:SetPoint("RIGHT", p.Snooze, "LEFT", -gap, 0)
+end
+
+----------------------------------------------------------------------
 -- View
 ----------------------------------------------------------------------
 local function emptyMinutes()
@@ -834,7 +1037,7 @@ local function applyLayout(p)
   p.EmptyWell:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", 0, 0)
 
   p.ThreadHeader:SetHeight(L.threadH)
-  p.Actions:SetSize(L.actionsW, L.buttonH)
+  layoutActions(p, L)
   p.ContextBar:ClearAllPoints()
   p.ContextBar:SetPoint("TOPLEFT", p.View, "TOPLEFT", 0, -L.ctxTop)
   p.ContextBar:SetPoint("TOPRIGHT", p.View, "TOPRIGHT", 0, -L.ctxTop)
@@ -851,7 +1054,7 @@ local function applyLayout(p)
   return changedRows
 end
 
--- Everything right of the list, for the selected thread. A later chunk adds its actions.
+-- Everything right of the list, for the selected thread.
 local function showThread(p)
   local m = model()
   local thread = m and selectedKey and m:Get(selectedKey) or nil
@@ -860,6 +1063,7 @@ local function showThread(p)
   applyLayout(p)   -- the log starts below the listing bar when there is one
   paintHeader(p, thread)
   bindReply(p, thread)
+  if p.CloseDialog.key and p.CloseDialog.boxKey ~= p.boxKey then dismissClose(p, false) end   -- thread switched
   refreshLog(p, thread, stick)
   markRead(p)
 end
@@ -920,16 +1124,27 @@ function WhispersPage.Select(key)
 end
 
 -- Entry point for a click elsewhere in the addon: opens (or finds) the thread and shows this tab. Sends nothing.
--- opts = { class, guid, listing }.
+-- opts = { class, guid, listing, prefill }. A prefill never replaces a draft or anything typed.
+local function applyPrefill(key, text)
+  if type(text) ~= "string" or text == "" then return end
+  local shown = page and page.boxKey == key
+  if ns.Util.Trim(WhispersPage.Draft(key)) == "" then
+    if shown then setReply(page, text) else drafts[key] = text end
+  end
+  if shown and pageVisible() and not welcomeShown() then page.Box:SetFocus() end
+end
+
 function WhispersPage.OpenThread(name, opts)
   local MW = ns.MainWindow
   local thread = ns.WhisperIO and ns.WhisperIO.Open(name, opts)
   if not (thread and MW) then return false end
+  dismissClose(page, false)
   selectedKey = thread.key
   MW.Show()
   MW.SelectTab("WHISPERS")
   WhispersPage.Sync()
   if page then scrollToSelected(page) end
+  applyPrefill(thread.key, opts and opts.prefill)
   return true
 end
 
@@ -1068,8 +1283,9 @@ local function buildView(p)
   head:SetPoint("TOPLEFT", v, "TOPLEFT", 0, 0)
   head:SetPoint("TOPRIGHT", v, "TOPRIGHT", 0, 0)
   p.ThreadHeader = head
-  p.Actions = CreateFrame("Frame", nil, head)   -- room for the Invite, Snooze and Close buttons
+  p.Actions = CreateFrame("Frame", nil, head)   -- Invite, Snooze and Close
   p.Actions:SetPoint("TOPRIGHT", head, "TOPRIGHT", 0, -4)
+  buildActions(p)
   p.ThreadName = W.Text(head, "title", "", "LEFT")
   p.ThreadName:SetPoint("LEFT", head, "LEFT", 4, 0)
   p.ThreadName:SetWordWrap(false)
@@ -1117,6 +1333,7 @@ local function buildPage(container)
   buildList(p)
   buildView(p)
   buildEmpty(p)
+  buildCloseDialog(p)
   applyLayout(p)
 
   p:SetScript("OnSizeChanged", function(self)
@@ -1132,12 +1349,19 @@ local function buildPage(container)
       self.ticker = C_Timer.NewTicker(AGE_TICK, tick)
     end
   end)
+  -- Invite depends on who is in the group
+  p:RegisterEvent("GROUP_ROSTER_UPDATE")
+  p:SetScript("OnEvent", function(self)
+    if pageVisible() then paintHeader(self, selectedThread()) end
+  end)
   p:SetScript("OnHide", function(self)
+    dismissClose(self, false)
     stopTicker(self)
     saveDraft(self)
     self.Box:ClearFocus()
   end)
   function p:OnTabHidden()
+    dismissClose(self, false)
     saveDraft(self)
     self.Box:ClearFocus()
   end
@@ -1163,18 +1387,23 @@ if ns.WhisperIO then
   end)
 end
 
--- A purged thread leaves nothing behind: draft, failure lines, row heights and the text in the box.
+-- A purged or closed thread leaves nothing behind: draft, failure lines, row heights, jump count, the text in the
+-- box, its Close dialog and both DataProviders (Sync replaces the list's; dropLog replaces the log's).
 local function release(key)
   heights[key], drafts[key], failures[key] = nil, nil, nil
-  if page and page.boxKey == key then
+  if not page then return end
+  page.dropLog = true
+  if page.logKey == key then page.newCount = 0 end
+  if page.boxKey == key then
     page.boxKey, page.recall = nil, nil
     setReply(page, "")
     page.Box:ClearFocus()   -- typing must not carry over to the thread selected next
   end
+  if page.CloseDialog.key == key then dismissClose(page, true) end
 end
 
 ns.Bus:Register("TCUI_WHISPERS_CHANGED", WhispersPage, function(kind, key)
-  if kind == "expired" or kind == "evicted" then release(key) end
+  if kind == "expired" or kind == "evicted" or kind == "closed" then release(key) end
   WhispersPage.Sync()
 end)
 ns.Bus:Register("TCUI_WHISPER_SEND_RESULT", WhispersPage, function(key, ok, _, msg, text)
@@ -1183,7 +1412,10 @@ ns.Bus:Register("TCUI_WHISPER_SEND_RESULT", WhispersPage, function(key, ok, _, m
   noteFailure(key, msg, text)
   WhispersPage.Sync()
 end)
-ns.Bus:Register("TCUI_WINDOW_HIDDEN", WhispersPage, function() saveDraft(page) end)
+ns.Bus:Register("TCUI_WINDOW_HIDDEN", WhispersPage, function()
+  dismissClose(page, false)
+  saveDraft(page)
+end)
 ns.Bus:Register("TCUI_WINDOW_SHOWN", WhispersPage, function() WhispersPage.Sync() end)
 -- Snooze and Unsnooze arrive as a Store rescore.
 ns.Bus:Register("TCUI_LISTINGS_CHANGED", WhispersPage, function(kind)
