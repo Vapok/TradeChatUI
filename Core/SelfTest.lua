@@ -221,7 +221,23 @@ function SelfTest.RunSources()
   if list[1].label ~= "Blacksmithing (2)" or list[2].label ~= "Enchanting (" .. EM .. ")" then return false end
   if list[3].key ~= "SERVICES" or list[4].key ~= "BAGS" then return false end
   for _, e in ipairs(list) do if e.name == "Herbalism" then return false end end
-  return true
+
+  -- TCUI-022: profession header row with and without a canned trade link, byte limit, echo key. Nothing is sent.
+  local U, Se = ns.Util, ns.Sender
+  if not (S.HeaderRow and U and U.ParseTradeLink and U.FitsChatBytes and Se and Se.MatchKey) then return false end
+  local link = "|cffffd000|Htrade:Player-1-0000000A:7411:333|h[Enchanting]|h|r"
+  local echo = "|cffffd000|Htrade:7411:300:300:Player-1-0000000A:AAAA|h[Enchanting]|h|r"
+  local info = U.ParseTradeLink(link)
+  if not (info and info.label == "[Enchanting]" and info.skillLine == 333) then return false end
+  if U.ParseTradeLink("[Enchanting]") or U.ParseTradeLink(link .. " pst") then return false end
+  local with = S.HeaderRow({ name = "Enchanting", tradeLink = link }, 333)
+  if with.linkState ~= "LINK" or with.insert ~= "Crafting " .. link .. " " .. EM .. " pst" then return false end
+  if with.link or with.name ~= "Crafting [Enchanting] " .. EM .. " pst" then return false end
+  local without = S.HeaderRow({ name = "Enchanting" }, 333)
+  if without.linkState ~= "CAPTURE" or without.insert ~= "Crafting Enchanting " .. EM .. " pst" then return false end
+  if not U.FitsChatBytes(with.insert) or U.FitsChatBytes(string.rep("a", 1280)) then return false end
+  if Se.MatchKey(with.insert) ~= Se.MatchKey("Crafting " .. echo .. " " .. EM .. " pst") then return false end
+  return Se.MatchKey(with.insert) ~= Se.MatchKey(without.insert)
 end
 
 local function yn(v) return v and "yes" or "no" end

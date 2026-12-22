@@ -94,7 +94,10 @@ end
 ----------------------------------------------------------------------
 local pending   -- { origin, text, key, deadline, fallback }
 
-local function matchKey(text) return Util.Trim(Util.StripColors(text or "")) end
+-- Compare what the player sees: links collapse to [Name], so a trade: payload reformatted by the server still
+-- confirms (AD-08 4.5). Safe because only our own echoes reach this, and only while a send is pending.
+local function matchKey(text) return Util.Trim(Util.PlainText(text or "")) end
+Sender.MatchKey = matchKey
 
 local function resolve(ok, reason)
   local p = pending
