@@ -265,6 +265,26 @@ local function scheduleDotClear()
 end
 
 ----------------------------------------------------------------------
+-- Sender name click
+----------------------------------------------------------------------
+-- Opens the sender's whisper thread with the template ready, or the chat box if the Whispers tab is missing.
+-- Sends nothing. target = "First-Last" from the player: link.
+local function whisperSender(target)
+  local whispers = ns.WhispersPage
+  if whispers and whispers.OpenThread then
+    local key, class, guid = Names.Key(target), nil, nil
+    ns.RawBuffer.Iterate(function(line)     -- the link carries only the name
+      if line.senderKey == key then class, guid = line.class or class, line.guid or guid end
+    end)
+    whispers.OpenThread(target, { class = class, guid = guid, prefill = ns.G().whisperTemplate })
+    return
+  end
+  local util = rawget(_G, "ChatFrameUtil")
+  local tell = (util and util.SendTellWithMessage) or rawget(_G, "ChatFrame_SendTellWithMessage")
+  if tell then pcall(tell, target, "") end            -- opens the whisper box; never sent (BR-2)
+end
+
+----------------------------------------------------------------------
 -- Build
 ----------------------------------------------------------------------
 local function buildPage(container)
@@ -370,9 +390,7 @@ local function buildPage(container)
     local plain = not (IsModifierKeyDown and IsModifierKeyDown())
     local target = type(link) == "string" and link:match("^player:([^:]+)")
     if target and button == "LeftButton" and plain then
-      local util = rawget(_G, "ChatFrameUtil")
-      local tell = (util and util.SendTellWithMessage) or rawget(_G, "ChatFrame_SendTellWithMessage")
-      if tell then pcall(tell, target, "") end            -- opens the whisper box; never sent (BR-2)
+      whisperSender(target)
       return
     end
     local setItemRef = rawget(_G, "SetItemRef")

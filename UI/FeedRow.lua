@@ -1,6 +1,6 @@
 -- UI/FeedRow.lua: recycled 56 px feed row (AD-01 §7.3, UX §2.4). Built once per recycled frame in Lua
 -- (no XML template), then re-initialised from a listing by FeedRow.Init. Rows never send anything:
--- Whisper only pre-fills the chat edit box (R6 / 002 AC-2).
+-- Whisper only pre-fills: the Whispers reply box, or the chat edit box if that tab is missing (R6 / 002 AC-2).
 local addonName, ns = ...
 
 local W = ns.W
@@ -157,6 +157,12 @@ function FeedRow.Whisper(listing)
   local template = ns.G().whisperTemplate or ""
   local target = listing.whisperTarget or ns.Names.ToServer(listing.sender)   -- "First-Last"
   if target == "" then return false end
+  local page = ns.WhispersPage
+  if page and page.OpenThread then
+    return page.OpenThread(listing.sender, {
+      class = listing.class, guid = listing.guid, listing = listing, prefill = template,
+    })
+  end
   local util = rawget(_G, "ChatFrameUtil")
   local fn = (util and util.SendTellWithMessage) or rawget(_G, "ChatFrame_SendTellWithMessage")
   if not fn then return false end
