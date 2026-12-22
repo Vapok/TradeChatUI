@@ -802,6 +802,7 @@ local function buildStrip(p)
   p.StripLabel = W.Text(strip, "heading", "Saved templates", "LEFT")
   p.StripLabel:SetPoint("LEFT", strip, "LEFT", 0, 2)
   p.StripLabel:SetWidth(100)
+  p.HeaderLead = p.StripLabel   -- AD-10: medallion header clearance
 
   p.Dropdown = W.Dropdown(strip, 330, 30)
   p.Dropdown:SetPoint("LEFT", p.StripLabel, "RIGHT", 8, 0)
