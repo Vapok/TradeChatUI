@@ -288,6 +288,18 @@ local function someoneElsesBook()
   return false
 end
 
+-- Cached record for the open window: by professionID, else by name. Returns key, record|nil.
+local function findProfession(c, base)
+  local pid = base.professionID
+  local p = c.professions[pid]
+  if not p and usable(base.professionName) then
+    for id, cand in pairs(c.professions) do
+      if cand.name and cand.name == base.professionName then return id, cand end
+    end
+  end
+  return pid, p
+end
+
 function Scanner.ScanRecipes()
   if guardCombat("recipes") then return false end
   local T = rawget(_G, "C_TradeSkillUI")
@@ -308,15 +320,9 @@ function Scanner.ScanRecipes()
   local complete = T.GetAllRecipeIDs ~= nil
 
   local c = ns.C()
-  local pid = base.professionID
-  local p = c.professions[pid]
+  local pid, p = findProfession(c, base)
   if not p then
-    for id, cand in pairs(c.professions) do   -- fall back to name match
-      if cand.name and cand.name == base.professionName then pid, p = id, cand; break end
-    end
-  end
-  if not p then
-    p = { name = base.professionName, known = {}, unlearned = {}, outputs = {}, mats = {}, scannedAt = 0 }
+    p ={ name = base.professionName, known = {}, unlearned = {}, outputs = {}, mats = {}, scannedAt = 0 }
     c.professions[pid] = p
   end
 
@@ -368,6 +374,83 @@ function Scanner.ScanRecipes()
   end
   slice()
   return true
+end
+
+----------------------------------------------------------------------
+-- Own profession link (AD-08 3): posted publicly, so every ownership check fails CLOSED.
+----------------------------------------------------------------------
+local OWN_GUARDS = { "IsNPCCrafting", "IsTradeSkillLinked", "IsTradeSkillGuild", "IsTradeSkillGuildMember" }
+
+-- true only when every guard exists, succeeds and returns a readable nil/false.
+local function ownBookConfirmed(T)
+  if type(T) ~= "table" then return false end
+  for _, name in ipairs(OWN_GUARDS) do
+    local ok, v = safe(T[name])
+    if not ok or ns.IsSecret(v) or (v ~= nil and v ~= false) then return false end
+  end
+  return true
+end
+
+-- false when the window is not ready or is changing (a secret answer counts as unknown).
+local function bookSettled(T)
+  local ok, v = safe(T.IsTradeSkillReady)
+  if ok and (ns.IsSecret(v) or v == false) then return false end
+  ok, v = safe(T.IsDataSourceChanging)
+  if ok and (ns.IsSecret(v) or v == true) then return false end
+  return true
+end
+
+-- Stores the own-window trade link on the matching profession. Returns changed, code.
+function Scanner.CaptureTradeLink()
+  if guardCombat("tradeLink") then return false, "COMBAT" end
+  local T = rawget(_G, "C_TradeSkillUI")
+  if not ownBookConfirmed(T) then return false, "NOT_OWN" end
+  if not bookSettled(T) then return false, "NOT_READY" end
+
+  local okB, base = safe(T.GetBaseProfessionInfo)
+  if not (okB and type(base) == "table" and usable(base.professionID)
+      and type(base.professionID) == "number" and base.professionID > 0) then
+    return false, "NO_PROFESSION"
+  end
+  local c = ns.C()
+  local pid, p = findProfession(c, base)
+  if not p then
+    Scanner.ScanProfessionList()
+    pid, p = findProfession(c, base)
+  end
+  if not p then return false, "NO_PROFESSION" end
+
+  local link
+  local okCan, can = safe(T.CanTradeSkillListLink)
+  local refused = okCan and not ns.IsSecret(can) and can == false
+  if not refused and T.GetTradeSkillListLink then
+    local ok, v = safe(T.GetTradeSkillListLink)
+    if not ok or ns.IsSecret(v) then return false, "UNREADABLE" end
+    link = v
+  end
+
+  local info = ns.Util.ParseTradeLink(link)
+  if info then
+    if info.guid then
+      local ok, me = safe(api("UnitGUID"), "player")
+      if not (ok and usable(me) and me == info.guid) then return false, "NOT_OWN" end
+    end
+    if info.skillLine and info.skillLine ~= pid and c.professions[info.skillLine] then
+      return false, "MISMATCH"   -- names another of this character's professions
+    end
+    if p.tradeLink == link and p.tradeLinkSupported == nil then return false, "SAME" end
+    p.tradeLink, p.tradeLinkSupported = link, nil
+    changed("tradeLink")
+    return true, "CAPTURED"
+  end
+
+  if p.tradeLink then return false, "KEPT" end   -- one bad read must not erase a good link
+  local okI, ids = safe(T.GetAllRecipeIDs)
+  if not (okI and usable(ids) and type(ids) == "table" and #ids > 0) then return false, "NOT_READY" end
+  if p.tradeLinkSupported == false then return false, "UNSUPPORTED" end
+  p.tradeLinkSupported = false
+  changed("tradeLink")
+  return true, "UNSUPPORTED"
 end
 
 ----------------------------------------------------------------------
@@ -434,7 +517,11 @@ local function debounced(key, delay, fn)
 end
 
 local handlers = {}
-handlers.TRADE_SKILL_SHOW = function() debounced("recipes", RECIPE_DEBOUNCE, Scanner.ScanRecipes) end
+local function scanOpenBook()
+  Scanner.ScanRecipes()
+  Scanner.CaptureTradeLink()   -- independent of the recipe scan's early returns
+end
+handlers.TRADE_SKILL_SHOW = function() debounced("recipes", RECIPE_DEBOUNCE, scanOpenBook) end
 handlers.TRADE_SKILL_LIST_UPDATE = handlers.TRADE_SKILL_SHOW
 handlers.SKILL_LINES_CHANGED = function() debounced("skill", 1, function() Scanner.ScanProfessionList(); Scanner.ScanSkills() end) end
 handlers.LEARNED_SPELL_IN_TAB = function() Scanner.ScanSpells() end
@@ -463,6 +550,7 @@ handlers.PLAYER_REGEN_ENABLED = function()
   if todo.bags then Scanner.ScanBags() end
   if todo.bank then Scanner.ScanBank() end
   if todo.recipes then Scanner.ScanRecipes() end
+  if todo.tradeLink then Scanner.CaptureTradeLink() end
 end
 
 function Scanner.OnEvent(event, ...)
@@ -487,7 +575,9 @@ function Scanner.Init()
 end
 
 ns.Bus:Register("TCUI_PLAYER_LOGIN", Scanner, Scanner.Init)
-ns.Bus:Register("TCUI_PROFILE_CHANGED", Scanner, scheduleRescore)
+ns.Bus:Register("TCUI_PROFILE_CHANGED", Scanner, function(section)
+  if section ~= "tradeLink" then scheduleRescore() end   -- links do not affect matching
+end)
 ns.Bus:Register("TCUI_SETTINGS_CHANGED", Scanner, function(path)
   if path == "*" or (type(path) == "string" and path:find("^relevance")) then scheduleRescore() end
 end)
