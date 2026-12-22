@@ -33,7 +33,18 @@ Keywords.OFFER_VETO = {          -- the sender is asking, not offering
   "lf", "looking for", "need", "anyone", "anybody", "someone", "somebody",
   "who can", "can you", "can u", "could you", "can a", "can any",
   "if you know", "do you know", "know where", "know a", "know any", "trainer",
+  "any1", "any one", "some1", "are there", "is there", "can i get", "can i have", "could i get",
+  "want a", "want an", "wanting", "wanted", "seeking", "in search of", "iso", "looking 4",
+  "paying", "will pay", "can pay", "tipping", "will tip", "can tip",
+  "enchant my", "open my", "unlock my", "pick my",
 }
+-- "any <crafter>" asks for one; bare "any" is common in offers ("any lockbox", "any city", "any enchant you want").
+for _, noun in ipairs({
+  "enchanter", "enchanters", "ench", "chanter", "chanters", "alchemist", "alchemists", "alch",
+  "blacksmith", "blacksmiths", "bs", "weaponsmith", "armorsmith", "smith", "smiths", "tailor", "tailors",
+  "leatherworker", "leatherworkers", "lw", "engineer", "engineers", "engi", "engy", "crafter", "crafters",
+  "rogue", "rogues", "mage", "mages", "warlock", "warlocks",
+}) do Keywords.OFFER_VETO[#Keywords.OFFER_VETO + 1] = "any " .. noun end
 Keywords.QUESTION_STARTERS = { how = true, where = true, what = true, why = true, which = true,
   who = true, does = true, is = true }
 Keywords.LF_NOUNS = {
