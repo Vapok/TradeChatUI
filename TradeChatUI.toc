@@ -3,6 +3,7 @@
 ## Title: TradeChatUI
 ## Notes: Personal Trade chat feed, Trade Chat tab, and advertiser for WoW: Forever
 ## Author: Vapok
+## X-Curse-Project-ID: 1895406
 ## Version: 0.1.0
 ## SavedVariables: TradeChatUIDB
 ## IconTexture: Interface\AddOns\TradeChatUI\Media\Textures\tcui-medallion
