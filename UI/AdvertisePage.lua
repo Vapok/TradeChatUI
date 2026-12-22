@@ -33,6 +33,7 @@ local sourceKey, query = nil, ""     -- session state (BR-5): persists across ta
 local rowsCache = {}                 -- key -> AdSources.Rows(...)
 local chipList = {}                  -- AdSources.List(...) snapshot
 local lastFail
+local hinted = {}                    -- profession name -> true once the capture hint was printed (session only)
 
 ----------------------------------------------------------------------
 -- Pure helpers (unit-testable)
@@ -105,6 +106,28 @@ function AdvertisePage.DifficultyLine(d)
   return name and ("Difficulty: " .. name .. " " .. EMDASH .. " as of your last scan") or nil
 end
 
+-- AD-08 4.3: header row tooltip copy. Returns title, body.
+function AdvertisePage.HeaderTooltip(d)
+  local name = d.profession or ""
+  if d.linkState == "LINK" then
+    return "Inserts a clickable link", "Players can click [" .. name .. "] in chat to see what you can make."
+  elseif d.linkState == "NONE" then
+    return "Inserts plain text", "The game has no clickable link for " .. name .. "."
+  end
+  return "Inserts plain text", "Open your " .. name .. " window once to capture a clickable link."
+end
+
+-- AD-08 4.2: live read at click time. Capture only writes the open window's own profession, and the row is rebuilt
+-- from the clicked profession only, so links cannot cross. Returns d when the profession is gone.
+function AdvertisePage.ResolveHeader(d)
+  local capture = ns.Scanner and ns.Scanner.CaptureTradeLink
+  if capture then pcall(capture) end
+  local profs = ns.C().professions
+  local p = profs and profs[d.skillLine]
+  if not (p and p.name) then return d end
+  return ns.AdSources.HeaderRow(p, d.skillLine)
+end
+
 ----------------------------------------------------------------------
 -- Source data (WoW-backed deps injected into the pure ns.AdSources)
 ----------------------------------------------------------------------
@@ -150,10 +173,18 @@ local function getRows(key)
   return r
 end
 
+-- AD-08 4.4: insert all of it or nothing, so a link is never cut in half. Raw length over 255 is fine.
+local function fitsBox(box, text)
+  if Util.FitsChatBytes((box:GetText() or "") .. text) then return true end
+  ns.Print("No room left in this ad for that.")
+  return false
+end
+
 local function insertIntoBox(text)
-  if not (editBox and text) then return end
+  if not (editBox and text and fitsBox(editBox, text)) then return false end
   editBox:SetFocus()
   editBox:Insert(text)
+  return true
 end
 
 ----------------------------------------------------------------------
@@ -553,7 +584,15 @@ local function rowHover(row, on)
     return
   end
   local d = row.data
-  if d and d.link and W.ShowLinkTooltip(row, "ANCHOR_RIGHT", d.link) then
+  if d and d.header then
+    if GameTooltip then
+      local title, body = AdvertisePage.HeaderTooltip(d)
+      GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
+      GameTooltip:SetText(title, 1, 0.82, 0)
+      GameTooltip:AddLine(body, 0.95, 0.9, 0.81, true)
+      GameTooltip:Show()
+    end
+  elseif d and d.link and W.ShowLinkTooltip(row, "ANCHOR_RIGHT", d.link) then
     local line = AdvertisePage.DifficultyLine(d.difficulty)
     if line then GameTooltip:AddLine(line, 0.95, 0.9, 0.81, true) end
     GameTooltip:Show()
@@ -561,6 +600,14 @@ local function rowHover(row, on)
 end
 
 local function insertRow(d)
+  if d and d.header then
+    local r = AdvertisePage.ResolveHeader(d)   -- may refresh the list: only locals are used from here on
+    if insertIntoBox(r.insert) and r.linkState == "CAPTURE" and not hinted[r.profession] then
+      hinted[r.profession] = true
+      ns.Print("Open your " .. r.profession .. " window once to make this a clickable link.")
+    end
+    return
+  end
   -- Uncached item (fallback link has no colour code) never inserts until item info loads.
   if d and d.insert and not (d.link and d.link:find("|Hitem:", 1, true) and not d.link:find("|c", 1, true)) then insertIntoBox(d.insert) end
 end
@@ -1284,7 +1331,9 @@ end)
 ----------------------------------------------------------------------
 local function onInsertLink(link)
   local box = editBox
-  if box and type(link) == "string" and box:IsVisible() and box:HasFocus() then box:Insert(link) end
+  if box and type(link) == "string" and box:IsVisible() and box:HasFocus() and fitsBox(box, link) then
+    box:Insert(link)
+  end
 end
 if rawget(_G, "hooksecurefunc") then
   local util = rawget(_G, "ChatFrameUtil")

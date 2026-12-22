@@ -133,6 +133,23 @@ function Util.VisibleLen(text)
   return #Util.PlainText(text)
 end
 
+-- Returns nil unless s is ONE complete trade link and nothing else (AD-08 3.3).
+-- { label = "[Enchanting]", guid = "Player-..."|nil, skillLine = number|nil (format A only) }
+function Util.ParseTradeLink(s)
+  if not isString(s) or #s > 1023 then return nil end
+  local body, name = s:match("^|c%x%x%x%x%x%x%x%x|Htrade:([^|]+)|h%[([^%]|]+)%]|h|r$")
+  if not body then body, name = s:match("^|cn[^:|]*:|Htrade:([^|]+)|h%[([^%]|]+)%]|h|r$") end
+  if not body then body, name = s:match("^|Htrade:([^|]+)|h%[([^%]|]+)%]|h$") end
+  if not body or not body:find("%d:") then return nil end
+  return { label = "[" .. name .. "]", guid = body:match("Player%-%d+%-%x+"),
+           skillLine = tonumber(body:match("^Player%-%d+%-%x+:%d+:(%d+)")) }
+end
+
+-- Mirrors ChatFrameEditBoxTemplate: total < 1280 and invisible <= 1023.
+function Util.FitsChatBytes(s)
+  return type(s) == "string" and #s < 1280 and (#s - Util.VisibleLen(s)) <= 1023
+end
+
 ----------------------------------------------------------------------
 -- Sets
 ----------------------------------------------------------------------
