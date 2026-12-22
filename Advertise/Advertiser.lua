@@ -469,8 +469,10 @@ function Advertiser.PostNow()
     return false, reason
   end
   local text = ctx.text
-  dispatch("CLICK")                                   -- READY -> POSTING *before* the send: exactly-once (AC-4)
-  local ok, code = Sender.Send(text, "ad")            -- synchronous, inside the caller's hardware event
+  state = Advertiser.Step(state, "CLICK", ctx)        -- silent READY -> POSTING before the send: exactly-once (AC-4)
+  local ok, code = Sender.Send(text, "ad")            -- AD-12 §5: nothing may run UI code before this line
+  -- A result raised during Send (echo, block, error) has already moved the state on: no stale POSTING.
+  if state.name == "POSTING" then ns.Bus:Fire("TCUI_AD_STATE", state.name, info()) end
   if not ok then
     if state.name == "POSTING" then dispatch("POST_FAIL", { failReason = code }) end
     return false, code
