@@ -11,7 +11,7 @@ TradeChatUI gives you a calmer way to keep up with Trade chat. It sorts the post
 
 ## Tabs
 
-The window has five tabs along the bottom: **Selling**, **Buying**, **Services**, **Trade Chat**, and **Advertise**. Each tab shows a rounded crimson count badge so you can see what is waiting. The window uses the game's own frames, buttons, and scrollbars.
+The window has six tabs along the bottom: **Selling**, **Buying**, **Services**, **Trade Chat**, **Whispers**, and **Advertise**. Each tab shows a rounded crimson count badge so you can see what is waiting. The window uses the game's own frames, buttons, and scrollbars.
 
 ### Selling, Buying, and Services
 
@@ -35,7 +35,7 @@ Listings disappear a few minutes after the last time they were posted. The defau
 
 Use the search box at the top of a tab to filter by item, sender, or reason. Each row has three buttons:
 
-- **Whisper** opens a whisper with a message you already wrote. Nothing is sent until you press Enter.
+- **Whisper** opens that player's thread in the Whispers tab with the message you already wrote ready to send. Nothing is sent until you press Enter.
 - **Snooze** hides posts from that sender for a while. Use **Snoozed senders** at the top to see who is snoozed and unsnooze anyone early.
 - **Dismiss** removes that one listing.
 
@@ -53,6 +53,15 @@ The Trade Chat tab is a quiet place to read Trade and type your own messages.
 - The counter under the box shows how many characters you have used. Trade messages are limited to 255 characters.
 - Press the Up and Down arrows to recall messages you sent earlier.
 - You can turn on an unread dot on the tab in Options. It is off by default.
+
+### Whispers
+
+The Whispers tab keeps your private conversations in one place. Each player gets one thread, so a back-and-forth with someone stays together.
+
+- Click **Whisper** on a Feed row, or click a player's name in Trade Chat, to open their thread inside TradeChatUI.
+- Type your reply in the box and press Enter to send it.
+- Threads live in memory only. After you leave a city, they are cleared after a set time. You choose that time in the **Whispers** section of Options, anywhere from 5 to 120 minutes. The default is 15 minutes.
+- Your normal chat windows still show every whisper.
 
 ### Trade in your regular chat windows
 

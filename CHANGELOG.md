@@ -15,3 +15,4 @@ First release.
 - Ads repeat on a timer, and every post still needs your own click.
 - Lockboxes above your Lockpicking skill are left out of Relevant.
 - A city launcher on your chat window counts new Relevant matches.
+- Whispers tab: one thread per player, opened from Feed or Trade Chat, cleared a while after you leave a city.
