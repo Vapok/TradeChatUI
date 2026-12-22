@@ -21,6 +21,12 @@ These three tabs sort Trade posts for you:
 - **Buying** shows WTB posts for goods from all of Trade.
 - **Services** shows crafting and class services, both offers (WTS or LFW) and requests (LF or WTB).
 
+[![Selling tab with WTS posts sorted for your character](https://raw.githubusercontent.com/Vapok/TradeChatUI/main/Media/selling-tab.png)](https://raw.githubusercontent.com/Vapok/TradeChatUI/main/Media/selling-tab.png)
+
+[![Buying tab with WTB posts from Trade](https://raw.githubusercontent.com/Vapok/TradeChatUI/main/Media/buying-tab.png)](https://raw.githubusercontent.com/Vapok/TradeChatUI/main/Media/buying-tab.png)
+
+[![Services tab with crafting and class services](https://raw.githubusercontent.com/Vapok/TradeChatUI/main/Media/services-tab.png)](https://raw.githubusercontent.com/Vapok/TradeChatUI/main/Media/services-tab.png)
+
 Each tab has an **All / Relevant** toggle. **All** is the default. It shows every live listing in the category, and the ones that fit your character are highlighted in gold with a tag that explains why, such as **Watchlist**, **Your Profession**, **Known Recipe**, or **Class Service**. **Relevant** hides everything else, so you only see the listings that fit you. Each tab remembers its own choice.
 
 Your character is matched against:
@@ -54,6 +60,8 @@ The Trade Chat tab is a quiet place to read Trade and type your own messages.
 - Press the Up and Down arrows to recall messages you sent earlier.
 - You can turn on an unread dot on the tab in Options. It is off by default.
 
+[![Trade Chat tab with its compose bar](https://raw.githubusercontent.com/Vapok/TradeChatUI/main/Media/trade-chat-tab.png)](https://raw.githubusercontent.com/Vapok/TradeChatUI/main/Media/trade-chat-tab.png)
+
 ### Whispers
 
 The Whispers tab keeps your private conversations in one place. Each player gets one thread, so a back-and-forth with someone stays together.
@@ -62,6 +70,8 @@ The Whispers tab keeps your private conversations in one place. Each player gets
 - Type your reply in the box and press Enter to send it.
 - Threads live in memory only. After you leave a city, they are cleared after a set time. You choose that time in the **Whispers** section of Options, anywhere from 5 to 120 minutes. The default is 15 minutes.
 - Your normal chat windows still show every whisper.
+
+[![Whispers tab with one thread per player](https://raw.githubusercontent.com/Vapok/TradeChatUI/main/Media/whispers-tab.png)](https://raw.githubusercontent.com/Vapok/TradeChatUI/main/Media/whispers-tab.png)
 
 ### Trade in your regular chat windows
 
@@ -78,6 +88,8 @@ The Advertise tab helps you post your own ads for items and services.
 5. When the ad is ready, the **READY — Click to Post** button pulses. Click it to post. The game needs a real click or key press for every post, so the addon never sends an ad by itself.
 
 Built-in guardrails limit how often ads can go out, so the addon will tell you when it needs to wait.
+
+[![Advertise tab with saved templates and recipe list](https://raw.githubusercontent.com/Vapok/TradeChatUI/main/Media/advertise-tab.png)](https://raw.githubusercontent.com/Vapok/TradeChatUI/main/Media/advertise-tab.png)
 
 ### Skill level in your ads
 

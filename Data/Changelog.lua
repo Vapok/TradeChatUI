@@ -7,7 +7,7 @@ local addonName, ns = ...
 ns.ChangelogData = {
   caption = "Maintained by Vapok",
   entries = {
-    { version = "0.1.0", notes = {
+    { version = "1.0.0", notes = {
       { kind = "New", text = "Selling, Buying and Services tabs sort live Trade posts for you." },
       { kind = "New", text = "All or Relevant on each tab; gold rows fit your character." },
       { kind = "New", text = "Trade Chat tab: a quiet, live view of Trade with its own compose bar." },
