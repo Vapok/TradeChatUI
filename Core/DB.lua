@@ -22,6 +22,7 @@ local function newGlobalDefaults()
     lastSeenChangelogVersion = "",   -- "" = never seen (TCUI-009)
     whisperTemplate = "Hi! Saw your post in Trade — still available?",
     snoozeMinutes = 30,
+    whisperExpireMinutes = 15,
     relevance = {
       knownRecipes = true, classServices = true, bagItems = true, professionServices = true,
       watchlist = true, unlearnedRecipes = true, professionMats = true, classItems = false,
@@ -94,7 +95,8 @@ end
 
 local FILTERS = { TRADE_ONLY = true, ALL = true }
 local SENDER_MODES = { DIRECT = true, FALLBACK = true }
-local TABS = { SELLING = true, BUYING = true, SERVICES = true, TRADE_CHAT = true, ADVERTISE = true }
+local TABS = { SELLING = true, BUYING = true, SERVICES = true, TRADE_CHAT = true, WHISPERS = true,
+               ADVERTISE = true }
 local FEED_FILTERS = { ALL = true, RELEVANT = true }
 
 -- Validators keyed by dotted path under `global`. fn(value, default) -> sanitized value.
@@ -107,6 +109,7 @@ local VALIDATORS = {
   end,
   ["whisperTemplate"] = function(v, d) if type(v) == "string" and v ~= "" then return v end return d end,
   ["snoozeMinutes"] = toSnooze,
+  ["whisperExpireMinutes"] = function(v, d) return toNum(v, d, 5, 120, true) end,
   ["tradeChat.bufferSize"] = function(v, d) return toNum(v, d, 100, 500, true) end,
   ["tradeChat.filter"] = function(v, d) return toEnum(v, FILTERS, d) end,
   ["tradeChat.unreadDot"] = toBool,
