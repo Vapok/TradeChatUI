@@ -747,17 +747,16 @@ end
 
 local function buildTip(f)
   -- Scrim: dims the page area only (never the title bar, tabs, rail or footer) and blocks page clicks.
-  local scrim = CreateFrame("Frame", nil, f)
+  -- AD-11: SCRIM tier with mouse and wheel capture. No dismissOnHide: the window's OnHide hides it.
+  local scrim = W.Overlay(f, "SCRIM")
   scrim:SetAllPoints(f.PageArea)
-  scrim:SetFrameLevel(f:GetFrameLevel() + 40)
-  scrim:EnableMouse(true)
   local dim = scrim:CreateTexture(nil, "BACKGROUND")
   dim:SetAllPoints(scrim)
   dim:SetColorTexture(0, 0, 0, 0.60)
-  scrim:Hide()
 
   -- Card: W.Panel (AD-05 3.8), 520 wide, height = min(content, page area - 24).
   local tip = W.Panel(scrim)
+  W.Backing(tip)
   tip:SetWidth(WELCOME_W)
   tip:SetPoint("CENTER", scrim, "CENTER", 0, 0)
 
@@ -811,7 +810,14 @@ local function buildTip(f)
     if avail > 0 then h = math.min(h, avail) end
     tip:SetHeight(math.max(h, 160))
   end
-  scrim:SetScript("OnShow", fit)
+  -- HookScript: SetScript would drop the overlay's re-elevate hook
+  scrim:HookScript("OnShow", function()
+    fit()
+    -- Enter must not act on a box hidden under the scrim
+    local getFocus = rawget(_G, "GetCurrentKeyBoardFocus")
+    local box = getFocus and getFocus()
+    if box and box.isOverlayInput then box:ClearFocus() end
+  end)
   scrim:SetScript("OnSizeChanged", fit)
 
   tip.Dont = W.CheckBox(tip, "Don't show again", nil)

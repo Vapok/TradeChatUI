@@ -711,41 +711,44 @@ end
 -- Name prompt (New / Rename / Save as)
 ----------------------------------------------------------------------
 local function buildPrompt(p)
-  local f = W.Card(p, "")
-  f:SetSize(320, 104)
-  f:SetPoint("CENTER", p, "CENTER", 0, 0)
-  f:SetFrameLevel(p:GetFrameLevel() + 30)
-  f:EnableMouse(true)
-  f:Hide()
-  f.Heading:SetText("Template name")
-  f.Box = W.EditBox(f, 290, 26, "Name")
-  f.Box:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -38)
-  f.Box:SetMaxLetters(40)
-  f.Ok = W.Button(f, "OK", "primary", 80, 24)
-  f.Ok:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -14, 10)
-  f.Cancel = W.Button(f, "Cancel", "normal", 80, 24)
-  f.Cancel:SetPoint("RIGHT", f.Ok, "LEFT", -8, 0)
+  -- AD-11 3.1: an invisible page-area blocker on the MODAL tier holds the card; hiding any ancestor dismisses it.
+  local host = W.Overlay(p, "MODAL", { dismissOnHide = true })
+  host:SetAllPoints(p)
+  local card = W.Card(host, "")
+  card:SetSize(320, 104)
+  card:SetPoint("CENTER", host, "CENTER", 0, 0)
+  card:EnableMouse(true)
+  host.Card, host.Heading = card, card.Heading
+  host.Heading:SetText("Template name")
+  host.Box = W.EditBox(card, 290, 26, "Name")
+  host.Box:SetPoint("TOPLEFT", card, "TOPLEFT", 14, -38)
+  host.Box:SetMaxLetters(40)
+  host.Box.isOverlayInput = true
+  host.Ok = W.Button(card, "OK", "primary", 80, 24)
+  host.Ok:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -14, 10)
+  host.Cancel = W.Button(card, "Cancel", "normal", 80, 24)
+  host.Cancel:SetPoint("RIGHT", host.Ok, "LEFT", -8, 0)
   local function confirm()
-    local name = f.Box:GetText()
+    local name = host.Box:GetText()
     local T = Advertiser.Templates
-    if f.mode == "NEW" then
+    if host.mode == "NEW" then
       T.New(name, "")
       loadActiveIntoBox()
-    elseif f.mode == "SAVEAS" then
+    elseif host.mode == "SAVEAS" then
       T.New(name, boxText())
       loadActiveIntoBox()
-    elseif f.mode == "RENAME" then
+    elseif host.mode == "RENAME" then
       local id = T.ActiveId()
       if id then T.Rename(id, name) end
     end
-    f:Hide()
+    host:Hide()
     refreshAll(page)
   end
-  f.Ok:SetScript("OnClick", confirm)
-  f.Cancel:SetScript("OnClick", function() f:Hide() end)
-  f.Box:SetScript("OnEnterPressed", confirm)
-  f.Box:SetScript("OnEscapePressed", function() f:Hide() end)
-  p.Prompt = f
+  host.Ok:SetScript("OnClick", confirm)
+  host.Cancel:SetScript("OnClick", function() host:Hide() end)
+  host.Box:SetScript("OnEnterPressed", confirm)
+  host.Box:SetScript("OnEscapePressed", function() host:Hide() end)
+  p.Prompt = host
 end
 
 local function openPrompt(p, mode, preset)
@@ -759,6 +762,7 @@ end
 -- Zone 1: Templates strip
 ----------------------------------------------------------------------
 local function openTemplateMenu(p)
+  if GameTooltip then GameTooltip:Hide() end   -- AD-11: the dropdown's own tooltip must not stay over the menu
   local list = Advertiser.Templates.List()
   local function saveAs() openPrompt(p, "SAVEAS", "Template " .. ((ns.C().nextTemplateId) or 1)) end
   local menu = rawget(_G, "MenuUtil")
@@ -1206,8 +1210,6 @@ local function relayout(p)
   p.Browser:ClearAllPoints()
   p.Browser:SetPoint("TOPLEFT", p.Strip, "BOTTOMLEFT", 0, -gapV)
   p.Browser:SetPoint("BOTTOMRIGHT", p.Composer, "BOTTOMLEFT", -gapH, 0)
-  p.Prompt:ClearAllPoints()
-  p.Prompt:SetPoint("CENTER", p, "CENTER", 0, 0)
 
   -- Composer stack (AD-05 3.11). Heights, default / compact (760x400, 268 px available):
   --   top  34 + 62 + 17 + 15 + 64 + 8 + 28 + 4 + 28 = 260 (default, 420+ available)  /  30 + 40 + 4 + 36 + 4 + 26 + 2 + 26 = 168

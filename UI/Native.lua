@@ -181,6 +181,63 @@ function W.Panel(parent)
 end
 
 ----------------------------------------------------------------------
+-- Overlay layering and click capture (AD-11 3; TCUI-025). The single source for popover / modal / scrim
+-- levels. In-window overlays inherit the window's strata: never call SetFrameStrata on one.
+-- Re-elevated on every show, so hide overlay frames' events with HookScript only (SetScript drops hooks).
+----------------------------------------------------------------------
+W.Elevation = { POPOVER = 100, MODAL = 150, SCRIM = 200 }   -- offsets from the window's level; all < NineSlice (500)
+W.WINDOW_OVERLAY_STRATA = "FULLSCREEN_DIALOG"              -- separate windows that must stay over ours
+
+-- Level = owning window (the ancestor parented to UIParent) + tier.
+function W.Elevate(frame, tier)
+  local root = frame
+  while true do
+    local parent = root:GetParent()
+    if not parent or parent == _G.UIParent then break end
+    root = parent
+  end
+  if root == frame then return end   -- no owning window: offsetting from itself would climb on every show
+  -- template frames declared useParentLevel ignore SetFrameLevel until this is cleared
+  if frame.SetUsingParentLevel then frame:SetUsingParentLevel(false) end
+  frame:SetFrameLevel(root:GetFrameLevel() + W.Elevation[tier])
+end
+
+local function swallowWheel() end
+
+-- Clicks and the mouse wheel stop here. An existing OnMouseWheel handler is kept.
+function W.CaptureMouse(frame)
+  frame:EnableMouse(true)
+  frame:EnableMouseWheel(true)
+  if not frame:GetScript("OnMouseWheel") then frame:SetScript("OnMouseWheel", swallowWheel) end
+end
+
+-- Opaque bg1 fill under a W.Panel backdrop, inset inside its border.
+function W.Backing(frame)
+  if frame.Backing then return frame.Backing end
+  local t = frame:CreateTexture(nil, "BACKGROUND", nil, -8)
+  t:SetPoint("TOPLEFT", frame, "TOPLEFT", 5, -5)
+  t:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -5, 5)
+  local c = colorOf("bg1", { 0.1, 0.08, 0.06, 1 })
+  t:SetColorTexture(c[1], c[2], c[3], 1)
+  frame.Backing = t
+  return t
+end
+
+-- Hidden, unnamed, plain Frame (never a template frame as the overlay root), elevated and capturing before
+-- the caller adds children. tier = "POPOVER" | "MODAL" | "SCRIM".
+-- opts.dismissOnHide: hiding any ancestor hides the overlay for good. opts.backing: add W.Backing.
+function W.Overlay(parent, tier, opts)
+  local f = CreateFrame("Frame", nil, parent)
+  f:Hide()
+  W.Elevate(f, tier)
+  W.CaptureMouse(f)
+  f:HookScript("OnShow", function(self) W.Elevate(self, tier) end)
+  if opts and opts.dismissOnHide then f:HookScript("OnHide", function(self) self:Hide() end) end
+  if opts and opts.backing then W.Backing(f) end
+  return f
+end
+
+----------------------------------------------------------------------
 -- 3.4 Dropdown field (native replica; the menu itself stays MenuUtil in the page)
 ----------------------------------------------------------------------
 function W.Dropdown(parent, width, height)

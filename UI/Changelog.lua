@@ -19,7 +19,7 @@ local HEADING_H = 34             -- version heading band
 local FOOTER_H = 40              -- bottom bar band
 local KIND_TOKEN = { New = "positive", Changed = "warning", Fixed = "intentWTB", Removed = "negative" }
 
-local frame, box, autoOpened, restoreMain, pending, clShown
+local frame, box, autoOpened, restoreMain, pending, clShown, heldBox
 
 ----------------------------------------------------------------------
 -- Data helpers
@@ -83,6 +83,22 @@ local function noteHidden()
   end
 end
 Changelog._noteShown, Changelog._noteHidden = noteShown, noteHidden   -- test hooks
+
+-- AD-11 3.1: a focused overlay edit box would take the first Esc, so hold its focus while we are shown.
+local function holdOverlayFocus()
+  local getFocus = rawget(_G, "GetCurrentKeyBoardFocus")
+  local focus = getFocus and getFocus()
+  if focus and focus.isOverlayInput then
+    heldBox = focus
+    focus:ClearFocus()
+  end
+end
+
+local function restoreOverlayFocus()
+  local held = heldBox
+  heldBox = nil
+  if held and held:IsVisible() then held:SetFocus() end
+end
 
 ----------------------------------------------------------------------
 -- Write rules (BR-3/4): only an auto-open that closes with the box checked, or an explicit checkbox click, writes.
@@ -149,10 +165,10 @@ local function build()
   local e = entry()
   local f = W.CreateChromeFrame(FRAME_NAME, UIParent, "TradeChatUI Change Log")
   frame = f
-  f:SetFrameStrata("DIALOG")
+  f:SetFrameStrata(W.WINDOW_OVERLAY_STRATA)   -- the main window's toplevel raise cannot cover us
   f:SetToplevel(true)
   f:SetMovable(true)
-  f:EnableMouse(true)
+  W.CaptureMouse(f)
   f:SetClampedToScreen(true)
   f:SetClampRectInsets(-13, 0, 16, 0)
   f:RegisterForDrag("LeftButton")
@@ -286,12 +302,14 @@ local function build()
   if not indexOf(FRAME_NAME) then table.insert(UISpecialFrames, FRAME_NAME) end
   f:SetScript("OnShow", function(self)
     noteShown()
+    holdOverlayFocus()
     self:Raise()
     sf:SetVerticalScroll(0)
     updateRail()
   end)
   f:SetScript("OnHide", function()
     noteHidden()
+    restoreOverlayFocus()
     onClosed()
   end)
   f:Hide()

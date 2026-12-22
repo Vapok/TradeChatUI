@@ -225,11 +225,13 @@ end
 local function buildPopover(page)
   local p = W.Panel(page)
   p:SetSize(340, 64 + POPOVER_ROWS * 26)
-  p:SetFrameStrata("DIALOG")
-  p:SetFrameLevel(page:GetFrameLevel() + 60)
   p:SetPoint("TOPLEFT", page.SnoozedButton, "BOTTOMLEFT", 0, -4)
-  p:EnableMouse(true)
   p:Hide()
+  -- AD-11: window strata inherited, POPOVER tier re-applied on every show; set before the rows are built
+  W.Elevate(p, "POPOVER")
+  p:HookScript("OnShow", function(self) W.Elevate(self, "POPOVER") end)
+  W.CaptureMouse(p)
+  W.Backing(p)
   p.Rows = {}
   p.Title = W.Text(p, "heading", "Snoozed senders", "LEFT", "gold")
   p.Title:SetPoint("TOPLEFT", p, "TOPLEFT", 16, -14)

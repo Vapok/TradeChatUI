@@ -30,6 +30,7 @@
     "../Harness/projects/TradeChatUI/tests/test_tcui003_relevance.lua",
     "../Harness/projects/TradeChatUI/tests/test_tcui006_tradechat.lua",
     "../Harness/projects/TradeChatUI/tests/test_tcui004_advertiser.lua",
-    "../Harness/projects/TradeChatUI/tests/test_tcui007_hub.lua"
+    "../Harness/projects/TradeChatUI/tests/test_tcui007_hub.lua",
+    "../Harness/projects/TradeChatUI/tests/test_tcui025_layering.lua"
   ]
 }
