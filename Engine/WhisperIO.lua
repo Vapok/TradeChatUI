@@ -3,7 +3,9 @@
 -- never filters, hides or edits native chat lines.
 -- Memory only: nothing about a whisper is saved. The one setting read is whisperExpireMinutes (account-wide).
 -- TCUI_WHISPERS_CHANGED(kind, key) never carries message content.
---   kind = "in" | "out" (a message), "opened", "context" (tag or listing), "evicted" (thread cap)
+--   kind = "in" | "out" (a message), "opened", "context" (tag or listing), "evicted" (thread cap),
+--          "expired" (city-exit expiry)
+-- The expiry adapter drives the model from one C_Timer, also while the window is closed. No OnUpdate.
 local addonName, ns = ...
 
 local WhisperIO = {}
@@ -14,6 +16,7 @@ local Names = ns.Names
 WhisperIO.LISTING_SECONDS = 30 * 60
 WhisperIO.LISTING_CAP = 200
 WhisperIO.AD_SECONDS = 10 * 60
+WhisperIO.MIN_WAKE = 0.1 -- floor for the expiry timer, so overdue work never spins
 
 -- locked: events dropped because a value was secret. gm: GM whispers left to the native window.
 local stats = { locked = 0, gm = 0 }
@@ -46,6 +49,53 @@ end
 
 local function changed(kind, key)
   ns.Bus:Fire("TCUI_WHISPERS_CHANGED", kind, key)
+end
+
+----------------------------------------------------------------------
+-- City-exit expiry: the model computes, this side holds the single timer (A.4)
+----------------------------------------------------------------------
+local wakeTimer
+local sync
+
+local function arm()
+  if wakeTimer then
+    wakeTimer:Cancel()
+    wakeTimer = nil
+  end
+  local timer = rawget(_G, "C_Timer")
+  if not (timer and timer.NewTimer) then return end
+  local now = ns.Clock()
+  local wake = WhisperIO.Model():NextWake(now)
+  if not wake then return end
+  wakeTimer = timer.NewTimer(math.max(wake - now, WhisperIO.MIN_WAKE), function()
+    wakeTimer = nil
+    ns.SafeCall(sync)
+  end)
+end
+
+-- Live presence, because the cached Hub state can lag. nil = unknown.
+local function inCity()
+  local hub = ns.Hub
+  if hub and hub.Evaluate then
+    local ok, state = ns.SafeCall(hub.Evaluate)
+    if ok and type(state) == "table" then return state.visible and true or false end
+  end
+  if ns.hub then return ns.hub.visible and true or false end
+  return nil
+end
+
+local function expired(keys)
+  for i = 1, #keys do changed("expired", keys[i]) end
+end
+
+-- Brings the model up to date, releases what it purged, then re-arms. Both model calls can purge.
+function sync()
+  local m = WhisperIO.Model()
+  local now = ns.Clock()
+  local present = inCity()
+  if present ~= nil then expired(m:SetPresence(present, now)) end
+  expired(m:Tick(now))
+  arm()
 end
 
 -- Applies the caps, never evicting the selected thread or the one just touched.
@@ -146,6 +196,7 @@ function WhisperIO.Open(name, opts)
   if not opts.listing then applyListing(thread.key, listingContext(thread.key, now), now) end
   prune(now, thread.key)
   changed("opened", thread.key)
+  arm()
   return thread, isNew
 end
 
@@ -178,6 +229,7 @@ local function capture(dir, text, playerName, specialFlags, guid)
   end
   prune(now, key)
   changed(dir, key)
+  arm()
 end
 
 -- The secret guard is the FIRST statement: nothing may compare, join, index or log these values before it.
@@ -192,11 +244,37 @@ function WhisperIO.OnWhisperInform(text, playerName, _, _, _, specialFlags, _, _
 end
 
 ----------------------------------------------------------------------
+-- Expiry triggers
+----------------------------------------------------------------------
+function WhisperIO.OnLeavingWorld()
+  WhisperIO.Model():Suspend(ns.Clock())
+  arm() -- suspended: cancels the timer
+end
+
+-- Presence is not read here: the model ignores it during the load grace, and the timer wakes when that ends.
+function WhisperIO.OnEnteringWorld()
+  WhisperIO.Model():Resume(ns.Clock())
+  arm()
+end
+
+local function onHubState() sync() end
+
+local function onSettings(path)
+  if path ~= "whisperExpireMinutes" and path ~= "*" then return end
+  local g = ns.G and ns.G()
+  local minutes = g and tonumber(g.whisperExpireMinutes)
+  if minutes then WhisperIO.Model():SetExpireSeconds(minutes * 60) end
+  sync() -- a lower value purges at once
+end
+
+----------------------------------------------------------------------
 -- Private event frame. Later chunks add their events to `handlers` (same guard rule for chat events).
 ----------------------------------------------------------------------
 local handlers = {
   CHAT_MSG_WHISPER = WhisperIO.OnWhisper,
   CHAT_MSG_WHISPER_INFORM = WhisperIO.OnWhisperInform,
+  PLAYER_LEAVING_WORLD = WhisperIO.OnLeavingWorld,
+  PLAYER_ENTERING_WORLD = WhisperIO.OnEnteringWorld,
 }
 
 if rawget(_G, "CreateFrame") then
@@ -211,3 +289,5 @@ end
 
 ns.Bus:Register("TCUI_LISTINGS_CHANGED", WhisperIO, onListings)
 ns.Bus:Register("TCUI_AD_STATE", WhisperIO, onAdState)
+ns.Bus:Register("TCUI_HUB_STATE", WhisperIO, onHubState)
+ns.Bus:Register("TCUI_SETTINGS_CHANGED", WhisperIO, onSettings)
