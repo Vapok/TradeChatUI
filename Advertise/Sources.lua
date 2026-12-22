@@ -87,19 +87,31 @@ local function byName(a, b)
   return tostring(a.rid or "") < tostring(b.rid or "")
 end
 
+-- AD-08 4.1: profession header row. linkState "LINK" (clickable), "CAPTURE" (plain text, open the window once) or
+-- "NONE" (the game gives no link: never nag). The stored link is re-validated, so a corrupt value falls back to text.
+-- Never sets row.link: that field feeds the hover tooltip path (TCUI-021).
+function AdSources.HeaderRow(p, skillLine)
+  local parse = ns.Util and ns.Util.ParseTradeLink
+  local info = parse and parse(p.tradeLink) or nil
+  local tail = " " .. EMDASH .. " pst"
+  return { header = true, skillLine = skillLine, profession = p.name, hasTradeLink = info ~= nil,
+    linkState = info and "LINK" or (p.tradeLinkSupported == false and "NONE" or "CAPTURE"),
+    name = "Crafting " .. (info and info.label or p.name) .. tail,
+    insert = "Crafting " .. (info and p.tradeLink or p.name) .. tail }
+end
+
 function AdSources.Rows(key, profile, deps)
   profile = type(profile) == "table" and profile or {}
   deps = type(deps) == "table" and deps or {}
   local rows = {}
   if type(key) == "string" and key:sub(1, 11) == "PROFESSION:" then
     local sl = key:sub(12)
-    local p
+    local p, pkey
     for skillLine, v in pairs(type(profile.professions) == "table" and profile.professions or {}) do
-      if tostring(skillLine) == sl then p = v; break end
+      if tostring(skillLine) == sl then p, pkey = v, skillLine; break end
     end
     if type(p) == "table" and p.name then
-      local head = "Crafting " .. p.name .. " " .. EMDASH .. " pst"
-      rows[1] = { header = true, name = head, insert = head }
+      rows[1] = AdSources.HeaderRow(p, pkey)
       local sub = {}
       for rid, name in pairs(type(p.known) == "table" and p.known or {}) do
         sub[#sub + 1] = { name = name, rid = rid,
