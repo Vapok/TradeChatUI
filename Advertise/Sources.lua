@@ -90,11 +90,12 @@ end
 -- AD-08 4.1: profession header row. linkState "LINK" (clickable), "CAPTURE" (plain text, open the window once) or
 -- "NONE" (the game gives no link: never nag). The stored link is re-validated, so a corrupt value falls back to text.
 -- Never sets row.link: that field feeds the hover tooltip path (TCUI-021).
+-- TCUI-028 (AD-14 4.2): every row carries "tag", the keyword an insert into an empty box starts with.
 function AdSources.HeaderRow(p, skillLine)
   local parse = ns.Util and ns.Util.ParseTradeLink
   local info = parse and parse(p.tradeLink) or nil
   local tail = " " .. EMDASH .. " pst"
-  return { header = true, skillLine = skillLine, profession = p.name, hasTradeLink = info ~= nil,
+  return { header = true, tag = "LFW", skillLine = skillLine, profession = p.name, hasTradeLink = info ~= nil,
     linkState = info and "LINK" or (p.tradeLinkSupported == false and "NONE" or "CAPTURE"),
     name = "Crafting " .. (info and info.label or p.name) .. tail,
     insert = "Crafting " .. (info and p.tradeLink or p.name) .. tail }
@@ -114,7 +115,7 @@ function AdSources.Rows(key, profile, deps)
       rows[1] = AdSources.HeaderRow(p, pkey)
       local sub = {}
       for rid, name in pairs(type(p.known) == "table" and p.known or {}) do
-        sub[#sub + 1] = { name = name, rid = rid,
+        sub[#sub + 1] = { name = name, rid = rid, tag = "LFW",
           insert = "|cffffd000|Henchant:" .. rid .. "|h[" .. name .. "]|h|r", link = "enchant:" .. rid,
           difficulty = (p.difficulty and p.difficulty[rid] or nil),
           icon = deps.spellIcon and deps.spellIcon(rid) or nil }
@@ -124,14 +125,14 @@ function AdSources.Rows(key, profile, deps)
     end
   elseif key == "SERVICES" then
     for _, svc in ipairs(servicesOf(profile, deps.services)) do
-      rows[#rows + 1] = { name = svc.label,
+      rows[#rows + 1] = { name = svc.label, tag = "LFW",
         insert = svc.skill and (svc.label .. " (%sl%)" .. TIP) or (svc.label .. TIP) }
     end
   elseif key == "BAGS" then
     for id, n in pairs(type(profile.bags) == "table" and profile.bags or {}) do
       local link, name
       if deps.itemLink then link, name = deps.itemLink(id) end
-      rows[#rows + 1] = { name = name or tostring(id), link = link, insert = link, count = n,
+      rows[#rows + 1] = { name = name or tostring(id), link = link, insert = link, count = n, tag = "WTS",
         icon = deps.itemIcon and deps.itemIcon(id) or nil }
     end
     table.sort(rows, byName)

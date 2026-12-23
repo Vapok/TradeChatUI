@@ -25,6 +25,15 @@ local CLEAR = { 0, 0, 0, 0 }
 local HOVER_EDGE = { 0.722, 0.588, 0.18, 1 }     -- #B8962E
 local SLOT_ART = "Interface\\Buttons\\UI-Quickslot2"
 local CHAT_ICON = "Interface\\ChatFrame\\UI-ChatIcon-Chat-Up"
+local NO_ROOM = "No room left in this ad for that."
+-- TCUI-028 (AD-14 3 / 4): hint row copy, quick-prefix chips (the page's only tag list) and the refusal notice.
+local TIP_FULL = "Include WTS, WTB, LF or LFW so TradeChatUI users see your ad."
+local TIP_COMPACT = "Add a tag to get listed:"
+local REFUSE_SECONDS = 3
+local CHIPS = { { tag = "WTS", width = 48 }, { tag = "WTB", width = 48 }, { tag = "LFW", width = 50 }, { tag = "LF", width = 42 } }
+local CHIP_GAP = 4
+local TAG_SET = {}
+for _, c in ipairs(CHIPS) do TAG_SET[c.tag] = true end
 
 local page
 local editBox
@@ -34,6 +43,7 @@ local rowsCache = {}                 -- key -> AdSources.Rows(...)
 local chipList = {}                  -- AdSources.List(...) snapshot
 local lastFail
 local hinted = {}                    -- profession name -> true once the capture hint was printed (session only)
+local commitDraft, setDraft          -- TCUI-028: the one draft save path, assigned below the refresh helpers
 
 ----------------------------------------------------------------------
 -- Pure helpers (unit-testable)
@@ -128,6 +138,46 @@ function AdvertisePage.ResolveHeader(d)
   return ns.AdSources.HeaderRow(p, d.skillLine)
 end
 
+-- TCUI-028 (AD-14 4.1): what the hint row shows. text = the trimmed, expanded draft; classify = Parser.Classify.
+function AdvertisePage.HintModel(text, classify)
+  if text == "" then return { mode = "EMPTY" } end
+  local badge = classify(text).badge
+  return { mode = badge and "MATCH" or "CHATTER", badge = badge }
+end
+
+-- AD-14 4.3: drops every leading WTS/WTB/LF/LFW (any case, optional ":"), then prepends "<TAG> ".
+function AdvertisePage.ApplyTag(raw, tag)
+  local rest = raw:gsub("^%s+", "")
+  while true do
+    local word, tail = rest:match("^(%a+)%f[%W]%s*:?%s*(.*)$")
+    if not (word and TAG_SET[word:upper()]) then break end
+    rest = tail
+  end
+  return tag .. " " .. rest
+end
+
+-- AD-14 4.3: both limits: raw bytes, and 255 visible characters after expansion (same count as the N / 255 counter).
+function AdvertisePage.DraftFits(raw, skills)
+  return Util.FitsChatBytes(raw) and Util.VisibleLen((Advertiser.ExpandVariables(raw, skills))) <= MAX_VISIBLE
+end
+
+-- AD-14 3.2: every composer number, from the page size. relayout reads nothing else.
+function AdvertisePage.ComposerLayout(w, h)
+  local compactW, compactH = w < 900, h < 420
+  local oneRow = compactH or (compactW and h < 450)
+  local tight = compactW and compactH
+  local oneLineStatus = compactW and oneRow
+  return {
+    compactW = compactW, compactH = compactH, oneRow = oneRow, oneLineStatus = oneLineStatus, tight = tight,
+    holderY = compactH and 28 or 34, holderH = compactH and 40 or 62,
+    hintGap = compactH and 2 or 3, hintH = oneRow and 18 or 38,
+    previewH = compactH and 36 or 64,
+    timerGap = compactH and 2 or 8, timerH = compactH and 26 or 28,
+    barInset = tight and 4 or 10, statusGap = tight and 4 or 6,
+    statusH = compactH and 32 or 34,
+  }
+end
+
 ----------------------------------------------------------------------
 -- Source data (WoW-backed deps injected into the pure ns.AdSources)
 ----------------------------------------------------------------------
@@ -176,12 +226,22 @@ end
 -- AD-08 4.4: insert all of it or nothing, so a link is never cut in half. Raw length over 255 is fine.
 local function fitsBox(box, text)
   if Util.FitsChatBytes((box:GetText() or "") .. text) then return true end
-  ns.Print("No room left in this ad for that.")
+  ns.Print(NO_ROOM)
   return false
 end
 
-local function insertIntoBox(text)
-  if not (editBox and text and fitsBox(editBox, text)) then return false end
+-- TCUI-028 (AD-14 4.2): into an empty or whitespace-only box the insert starts with the row's keyword.
+-- "Empty" is the raw box text, so a lone %sl% counts as text.
+local function insertIntoBox(text, tag)
+  if not (editBox and text) then return false end
+  if tag and Util.Trim(editBox:GetText() or "") == "" then
+    local full = tag .. " " .. text
+    if not Util.FitsChatBytes(full) then ns.Print(NO_ROOM); return false end
+    editBox:SetFocus()
+    setDraft(page, full)   -- replaces any whitespace, so the ad starts with the tag
+    return true
+  end
+  if not fitsBox(editBox, text) then return false end
   editBox:SetFocus()
   editBox:Insert(text)
   return true
@@ -275,8 +335,9 @@ local function refreshStatus(p)
     p.StatusSub:SetShown(m.sub ~= "")
     p.StatusFull = m.sub
     if p.StatusBlock and p.StatusSub.GetNumLines then
-      local base = p.compactH and 32 or 34
-      p.StatusBlock:SetHeight((m.sub ~= "" and p.StatusSub:GetNumLines() > 1) and 46 or base)
+      -- AD-14 3.2: the one-line layouts never grow (full text is on hover).
+      local grow = not p.oneLineStatus and m.sub ~= "" and p.StatusSub:GetNumLines() > 1
+      p.StatusBlock:SetHeight(grow and 46 or p.statusH or 34)
     end
   end
   if p.Spacing then
@@ -339,6 +400,152 @@ end
 local function refreshTemplateWidgets(p)
   local active = Advertiser.Templates.Active()
   p.DropText:SetText(active and active.name or "No template")
+end
+
+----------------------------------------------------------------------
+-- TCUI-028 (AD-14 3 / 4): intent pill, chatter tip, quick-prefix chips. Advisory only: nothing here touches
+-- Post Ad, Start / Stop or the campaign.
+----------------------------------------------------------------------
+-- Draws the stored model; never classifies.
+local function renderHint(p)
+  if not p.Hint then return end
+  local m = p.hintModel
+  local mode = m and m.mode or "EMPTY"
+  local chatter = mode == "CHATTER"
+  if mode == "MATCH" then p.Pill:Set(m.badge) end
+  p.Pill:SetShown(mode == "MATCH")
+  if chatter then
+    p.Tip:SetText(p.refused and NO_ROOM or (p.oneRow and TIP_COMPACT or TIP_FULL))
+    W.SetColor(p.Tip, p.refused and "negative" or "warning")
+  end
+  p.Tip:SetShown(chatter)
+  for _, chip in ipairs(p.TagChips) do chip:SetShown(chatter) end
+end
+
+local function refreshHint(p)
+  local text = Util.Trim((expandedBox()))
+  if text ~= p.hintText then
+    p.hintText = text
+    p.hintModel = AdvertisePage.HintModel(text, ns.Parser.Classify)
+  end
+  renderHint(p)
+end
+
+local function clearRefused(p)
+  if p.refuseTimer then p.refuseTimer:Cancel() end
+  p.refuseTimer, p.refused = nil, false
+end
+
+-- "No room left" lasts REFUSE_SECONDS from the last refused click.
+local function showRefused(p)
+  clearRefused(p)
+  p.refused = true
+  renderHint(p)
+  if C_Timer and C_Timer.NewTimer then
+    local timer
+    timer = C_Timer.NewTimer(REFUSE_SECONDS, function()
+      if p.refuseTimer ~= timer then return end
+      p.refuseTimer, p.refused = nil, false
+      renderHint(p)
+    end)
+    p.refuseTimer = timer
+  end
+end
+
+local function onTagChip(p, tag)
+  local raw = boxText()
+  local new = AdvertisePage.ApplyTag(raw, tag)
+  if new == raw then return end
+  if not AdvertisePage.DraftFits(new, Advertiser.LiveSkills()) then
+    ns.Print(NO_ROOM)
+    showRefused(p)
+    return
+  end
+  setDraft(p, new)
+end
+
+local function buildHint(p, card)
+  local hint = CreateFrame("Frame", nil, card)
+  hint:SetHeight(38)
+  p.Hint = hint
+  p.Pill = W.IntentBadge(hint)
+  p.Pill:Hide()
+  p.Tip = W.Text(hint, "meta", "", "LEFT", "warning")
+  p.Tip:SetHeight(14)
+  p.Tip:SetWordWrap(false)
+  p.Tip:Hide()
+  p.TagChips = {}
+  for i, c in ipairs(CHIPS) do
+    local chip = W.Button(hint, "+ " .. c.tag, "secondary", c.width, 20)
+    -- AD-14 3.2: small font and 3 px label insets so the labels never clip. Never SetVariant / SetLook a chip.
+    if chip.SetNormalFontObject and _G.GameFontNormalSmall then chip:SetNormalFontObject(_G.GameFontNormalSmall) end
+    if chip.SetHighlightFontObject and _G.GameFontHighlightSmall then
+      chip:SetHighlightFontObject(_G.GameFontHighlightSmall)
+    end
+    if chip.Label then
+      chip.Label:ClearAllPoints()
+      chip.Label:SetPoint("LEFT", chip, "LEFT", 3, 0)
+      chip.Label:SetPoint("RIGHT", chip, "RIGHT", -3, 0)
+    end
+    chip:SetScript("OnClick", function() onTagChip(p, c.tag) end)
+    chip:Hide()
+    p.TagChips[i] = chip
+  end
+end
+
+-- One row: pill / tip left, chips right. Two rows: pill / tip above the chips.
+local function layoutHint(p)
+  local hint, one = p.Hint, p.oneRow
+  p.Pill:ClearAllPoints()
+  p.Pill:SetPoint(one and "LEFT" or "TOPLEFT", hint, one and "LEFT" or "TOPLEFT", 0, 0)
+  local total = -CHIP_GAP
+  for _, c in ipairs(CHIPS) do total = total + c.width + CHIP_GAP end
+  local x = 0
+  for i, c in ipairs(CHIPS) do
+    local chip = p.TagChips[i]
+    chip:ClearAllPoints()
+    if one then
+      chip:SetPoint("TOPLEFT", hint, "TOPRIGHT", x - total, 0)
+    else
+      chip:SetPoint("TOPLEFT", hint, "TOPLEFT", x, -18)
+    end
+    chip:SetSize(c.width, one and 18 or 20)
+    x = x + c.width + CHIP_GAP
+  end
+  p.Tip:ClearAllPoints()
+  if one then
+    p.Tip:SetPoint("LEFT", hint, "LEFT", 0, 0)
+    p.Tip:SetPoint("RIGHT", p.TagChips[1], "LEFT", -6, 0)
+  else
+    p.Tip:SetPoint("TOPLEFT", hint, "TOPLEFT", 0, 0)
+    p.Tip:SetPoint("RIGHT", hint, "RIGHT", 0, 0)
+  end
+  renderHint(p)
+end
+
+----------------------------------------------------------------------
+-- Draft save path (typing and programmatic writes)
+----------------------------------------------------------------------
+-- Autosave: the campaign posts the saved template text, so the preview == what will be sent.
+function commitDraft(p)
+  clearRefused(p)
+  local T = Advertiser.Templates
+  local text = boxText()
+  local id = T.ActiveId()
+  if id then T.Save(id, text)
+  elseif Util.Trim(text) ~= "" then T.New("Ad", text) end
+  if Advertiser.IsRunning() then Advertiser.Check() end
+  refreshPreview(p); refreshCounter(p); refreshStatus(p); refreshActionBar(p)
+  refreshTemplateWidgets(p)
+  refreshHint(p)
+end
+
+-- Saves itself instead of relying on OnTextChanged; a late event only saves the same text again.
+function setDraft(p, text)
+  suppressText = true
+  editBox:SetText(text)
+  suppressText = false
+  commitDraft(p)
 end
 
 ----------------------------------------------------------------------
@@ -602,14 +809,14 @@ end
 local function insertRow(d)
   if d and d.header then
     local r = AdvertisePage.ResolveHeader(d)   -- may refresh the list: only locals are used from here on
-    if insertIntoBox(r.insert) and r.linkState == "CAPTURE" and not hinted[r.profession] then
+    if insertIntoBox(r.insert, r.tag) and r.linkState == "CAPTURE" and not hinted[r.profession] then
       hinted[r.profession] = true
       ns.Print("Open your " .. r.profession .. " window once to make this a clickable link.")
     end
     return
   end
   -- Uncached item (fallback link has no colour code) never inserts until item info loads.
-  if d and d.insert and not (d.link and d.link:find("|Hitem:", 1, true) and not d.link:find("|c", 1, true)) then insertIntoBox(d.insert) end
+  if d and d.insert and not (d.link and d.link:find("|Hitem:", 1, true) and not d.link:find("|c", 1, true)) then insertIntoBox(d.insert, d.tag) end
 end
 
 local function buildSourceRow(row)
@@ -698,10 +905,12 @@ local function refreshAll(p)
   refreshCounter(p)
   refreshStatus(p)
   refreshActionBar(p)
+  refreshHint(p)
 end
 
 local function loadActiveIntoBox()
   if not editBox then return end
+  if page then clearRefused(page) end
   suppressText = true
   editBox:SetText(Advertiser.GetText())
   suppressText = false
@@ -1093,15 +1302,7 @@ local function buildComposer(p)
   box:HookScript("OnEditFocusLost", function() ring.Show(false) end)
   box:SetScript("OnTextChanged", function()
     if suppressText then return end
-    -- Autosave: the campaign posts the saved template text, so the preview == what will be sent.
-    local T = Advertiser.Templates
-    local text = box:GetText() or ""
-    local id = T.ActiveId()
-    if id then T.Save(id, text)
-    elseif Util.Trim(text) ~= "" then T.New("Ad", text) end
-    if Advertiser.IsRunning() then Advertiser.Check() end
-    refreshPreview(p); refreshCounter(p); refreshStatus(p); refreshActionBar(p)
-    refreshTemplateWidgets(p)
+    commitDraft(p)
   end)
   editBox = box
   p.Box = box
@@ -1122,9 +1323,11 @@ local function buildComposer(p)
   hit:EnableMouse(true)
   W.AttachTooltip(hit, "Visible characters", "A link counts as its shown name.")
 
+  buildHint(p, card)
+
   -- %sl% hint (AD-02 10.3): ASCII "->" only; the live example is omitted when the skill is unknown.
   p.SkillHint = W.Text(card, "meta", "", "LEFT", "textMuted")
-  p.SkillHint:SetPoint("TOPLEFT", holder, "BOTTOMLEFT", 2, -3)
+  p.SkillHint:SetPoint("TOPLEFT", p.Hint, "BOTTOMLEFT", 2, -3)
   p.SkillHint:SetPoint("RIGHT", card, "RIGHT", 0, 0)
   p.SkillHint:SetWordWrap(false)
   p.SkillHint:SetHeight(14)
@@ -1194,8 +1397,10 @@ end
 local function relayout(p)
   local w, h = p:GetWidth() or 0, p:GetHeight() or 0
   if w <= 0 or h <= 0 then w, h = 976, 506 end
-  local compactW, compactH = w < 900, h < 420
+  local L = AdvertisePage.ComposerLayout(w, h)
+  local compactW, compactH = L.compactW, L.compactH
   p.compactW, p.compactH = compactW, compactH
+  p.oneRow, p.oneLineStatus, p.statusH = L.oneRow, L.oneLineStatus, L.statusH
   local gapH = compactW and 8 or 12
   local gapV = compactH and 6 or 8
   p.Strip:SetHeight(compactH and 36 or 40)
@@ -1211,32 +1416,36 @@ local function relayout(p)
   p.Browser:SetPoint("TOPLEFT", p.Strip, "BOTTOMLEFT", 0, -gapV)
   p.Browser:SetPoint("BOTTOMRIGHT", p.Composer, "BOTTOMLEFT", -gapH, 0)
 
-  -- Composer stack (AD-05 3.11). Heights, default / compact (760x400, 268 px available):
-  --   top  34 + 62 + 17 + 15 + 64 + 8 + 28 + 4 + 28 = 260 (default, 420+ available)  /  30 + 40 + 4 + 36 + 4 + 26 + 2 + 26 = 168
-  --   bottom (status block above the buttons when narrow): 10 + 30 + 6 + 34 = 80 stacked, 44 beside.
+  -- Composer stack (AD-14 3.1, numbers from ComposerLayout). Composer height 452 at 1000x600, 258 at 760x400.
+  --   y from the top: edit box, hint row, skill hint + CHAT PREVIEW label (not compactH), preview, repeat, spacing.
+  --   From the bottom: action bar, with the status block above it when narrow (one line in the tight layouts).
   local cc = p.Composer
-  local y0 = compactH and -30 or -34
   p.Holder:ClearAllPoints()
-  p.Holder:SetPoint("TOPLEFT", cc, "TOPLEFT", 0, y0)
+  p.Holder:SetPoint("TOPLEFT", cc, "TOPLEFT", 0, -L.holderY)
   p.Holder:SetPoint("RIGHT", cc, "RIGHT", 0, 0)
-  p.Holder:SetHeight(compactH and 40 or 62)
+  p.Holder:SetHeight(L.holderH)
+  p.Hint:ClearAllPoints()
+  p.Hint:SetPoint("TOPLEFT", p.Holder, "BOTTOMLEFT", 0, -L.hintGap)
+  p.Hint:SetPoint("RIGHT", cc, "RIGHT", 0, 0)
+  p.Hint:SetHeight(L.hintH)
+  layoutHint(p)
   p.SkillHint:SetShown(not compactH)
   p.PreviewLabel:ClearAllPoints()
   p.PreviewBox:ClearAllPoints()
   if compactH then
     p.PreviewLabel:Hide()
-    p.PreviewBox:SetPoint("TOPLEFT", p.Holder, "BOTTOMLEFT", 0, -4)
+    p.PreviewBox:SetPoint("TOPLEFT", p.Hint, "BOTTOMLEFT", 0, -2)
   else
     p.PreviewLabel:Show()
     p.PreviewLabel:SetPoint("TOPLEFT", p.SkillHint, "BOTTOMLEFT", -2, -4)
     p.PreviewBox:SetPoint("TOPLEFT", p.PreviewLabel, "BOTTOMLEFT", 0, -3)
   end
   p.PreviewBox:SetPoint("RIGHT", cc, "RIGHT", 0, 0)
-  p.PreviewBox:SetHeight(compactH and 36 or 64)
+  p.PreviewBox:SetHeight(L.previewH)
   p.TimerRow:ClearAllPoints()
-  p.TimerRow:SetPoint("TOPLEFT", p.PreviewBox, "BOTTOMLEFT", 0, compactH and -4 or -8)
+  p.TimerRow:SetPoint("TOPLEFT", p.PreviewBox, "BOTTOMLEFT", 0, -L.timerGap)
   p.TimerRow:SetPoint("RIGHT", cc, "RIGHT", 0, 0)
-  p.TimerRow:SetHeight(compactH and 26 or 28)
+  p.TimerRow:SetHeight(L.timerH)
   p.TimerLabel:SetText(compactW and "Every" or "Repeat every")
   p.TimerLabel:SetWidth(compactW and 34 or 80)
   p.Slider:SetWidth(compactW and 150 or 196)
@@ -1251,14 +1460,16 @@ local function relayout(p)
   p.PostAd:SetWidth(compactW and 176 or 190)
   p.ActionBar:ClearAllPoints()
   p.StatusBlock:ClearAllPoints()
-  p.StatusBlock:SetHeight(compactH and 32 or 34)
+  p.StatusBlock:SetHeight(L.statusH)
+  if p.StatusSub.SetMaxLines then p.StatusSub:SetMaxLines(L.oneLineStatus and 1 or 2) end
+  p.StatusSub:SetWordWrap(not L.oneLineStatus)
   if compactW then
-    p.ActionBar:SetPoint("BOTTOMLEFT", cc, "BOTTOMLEFT", 0, 10)
-    p.ActionBar:SetPoint("BOTTOMRIGHT", cc, "BOTTOMRIGHT", 0, 10)
-    p.StatusBlock:SetPoint("BOTTOMLEFT", p.ActionBar, "TOPLEFT", 0, 6)
-    p.StatusBlock:SetPoint("BOTTOMRIGHT", p.ActionBar, "TOPRIGHT", 0, 6)
+    p.ActionBar:SetPoint("BOTTOMLEFT", cc, "BOTTOMLEFT", 0, L.barInset)
+    p.ActionBar:SetPoint("BOTTOMRIGHT", cc, "BOTTOMRIGHT", 0, L.barInset)
+    p.StatusBlock:SetPoint("BOTTOMLEFT", p.ActionBar, "TOPLEFT", 0, L.statusGap)
+    p.StatusBlock:SetPoint("BOTTOMRIGHT", p.ActionBar, "TOPRIGHT", 0, L.statusGap)
   else
-    p.ActionBar:SetPoint("BOTTOMRIGHT", cc, "BOTTOMRIGHT", 0, 10)
+    p.ActionBar:SetPoint("BOTTOMRIGHT", cc, "BOTTOMRIGHT", 0, L.barInset)
     p.ActionBar:SetWidth(AdvertisePage.ActionBarWidth(not p.statusModel or p.statusModel.showPost, false))
     p.StatusBlock:SetPoint("BOTTOMLEFT", cc, "BOTTOMLEFT", 0, 8)
     p.StatusBlock:SetPoint("BOTTOMRIGHT", p.ActionBar, "BOTTOMLEFT", -10, -2)
@@ -1293,13 +1504,20 @@ local function buildPage(container)
     refreshAll(p)
     if C_Timer and C_Timer.NewTicker and not ticker then
       ticker = C_Timer.NewTicker(1, function()
-        if p:IsVisible() then refreshStatus(p); refreshActionBar(p) end
+        if not p:IsVisible() then return end
+        -- AD-14 4.1: a skill rank change has no event; re-expand and compare.
+        if Util.Trim((expandedBox())) ~= p.hintText then
+          refreshPreview(p); refreshCounter(p); refreshHint(p)
+        end
+        refreshStatus(p); refreshActionBar(p)
       end)
     end
   end
   function p:OnTabHidden()
     if ticker then ticker:Cancel(); ticker = nil end
     if editBox then editBox:ClearFocus() end
+    clearRefused(p)
+    renderHint(p)
     p.Prompt:Hide()
   end
   return p
