@@ -2,6 +2,8 @@
 -- A plain NON-secure Button parented to ChatFrame1ButtonFrame, anchored below the lowest shown of the native voice/channel
 -- buttons (Placement A). Blizzard frames are only READ (IsShown / HookScript post-hooks); we never mutate or reparent them.
 -- Zero globals: every frame is unnamed. Events use a PRIVATE frame (ns.events is single-slot per event).
+-- TCUI-029 (AD-15 3): the button also shows anywhere, with a pulsing dot, while a whisper is unread and the window is
+-- closed. Badge, glow and the city tip stay city only.
 local addonName, ns = ...
 
 local Launcher = {}
@@ -18,11 +20,14 @@ local READY_TINT = { 1, 0.886, 0.478 }   -- #FFE27A
 local GOLD_BORDER = { 0.886, 0.698, 0.29, 1 }   -- #E2B24A
 local TIP_COPY = "TradeChatUI - Click here to open"
 local TIP_PULSE = false   -- Gate 1: static native glow (no animation, no per-frame script)
+local DOT_STEP = 0.7      -- each way of the BOUNCE, so a 1.4 s period
+local DOT_RIM = { 0.102, 0.039, 0.027 }   -- #1A0A07, as the badge border
 
 local button, tip
 local lastState = { visible = false, status = "HIDDEN" }
 local cueBadge, cueGlow = nil, false
 local windowShown = false
+local unread = 0           -- non-snoozed unread whispers (TCUI_WHISPER_UNREAD); a number only
 local pulseGroup
 
 local function hasAtlas(name)
@@ -38,8 +43,35 @@ local function flatBackdrop(f)
   if set then set(f, { bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 }) end
 end
 
-local function launcherVisible()
+-- A city map or Trade joined.
+local function inCity()
   return lastState.visible == true
+end
+
+-- Pure. s = { inCity, unread, windowShown, badge, glow }. Every launcher visual and the click route come from this.
+-- The dot ignores the badge / glow setting: it has no off switch.
+function Launcher.View(s)
+  local city = s.inCity == true
+  local dot = (s.unread or 0) > 0 and s.windowShown ~= true
+  return {
+    shown = city or dot,
+    dot = dot,
+    badge = city and s.badge or nil,
+    glow = city and s.glow == true,
+    action = dot and "WHISPERS" or "TOGGLE",
+    tip = city,
+  }
+end
+
+local function currentView()
+  return Launcher.View({ inCity = inCity(), unread = unread, windowShown = windowShown,
+    badge = cueBadge, glow = cueGlow })
+end
+
+-- Pure. The tooltip's unread line, or nil when there is none.
+function Launcher.UnreadLine(n)
+  if type(n) ~= "number" or n <= 0 then return nil end
+  return (n > 99 and "99+" or tostring(n)) .. (n == 1 and " unread whisper" or " unread whispers")
 end
 
 ----------------------------------------------------------------------
@@ -103,21 +135,28 @@ local function fillTooltip()
   tt:Open(button, "RIGHT")
   tipOpen = true
   local C = W.C
+  local v = currentView()
   tt:AddLine("TradeChatUI", "gold")
-  local s = lastState
-  if s.status == "TRADE_AVAILABLE" then
+  local status = inCity() and lastState.status
+  if status == "TRADE_AVAILABLE" then
     local z = zoneName()
     tt:AddLine(W.InlineGlyph("pip", 10, C.positive[1], C.positive[2], C.positive[3]) .. " Trade available"
       .. (z ~= "" and (" \226\128\148 " .. z) or ""), "positive")
-  elseif s.status == "TRADE_NOT_JOINED" then
+  elseif status == "TRADE_NOT_JOINED" then
     tt:AddLine(W.InlineGlyph("pip", 10, C.warning[1], C.warning[2], C.warning[3]) .. " Trade not joined (in city)", "warning")
     tt:AddLine("Use /join Trade or the chat channel list", "textMuted", true)
   end
-  if type(cueBadge) == "number" or type(cueBadge) == "string" then
-    tt:AddLine(tostring(cueBadge) .. " unseen matches", "text")
+  local line = Launcher.UnreadLine(unread)
+  if line then tt:AddLine(W.InlineGlyph("pip", 10, "whisper") .. " " .. line, "whisper") end
+  if type(v.badge) == "number" or type(v.badge) == "string" then
+    tt:AddLine(tostring(v.badge) .. " unseen matches", "text")
   end
-  if cueGlow then tt:AddLine("Ad READY \226\128\148 open window to post", "gold") end
-  tt:AddLine("Left-click: Toggle window", "textMuted")
+  if v.glow then tt:AddLine("Ad READY \226\128\148 open window to post", "gold") end
+  if v.action == "WHISPERS" then
+    tt:AddLine("Left-click: Open Whispers", "text")
+  else
+    tt:AddLine("Left-click: Toggle window", "textMuted")
+  end
   tt:AddLine("Right-click: Options", "textMuted")
 end
 
@@ -318,7 +357,7 @@ end
 
 -- Show/Hide only on change; NEVER writes launcherTipDone (hiding outside a city is not a dismissal).
 function Launcher.RefreshTip()
-  local want = ns.Hub and ns.Hub.ShouldShowLauncherTip(launcherVisible() and button ~= nil, tipDone(), windowShown) or false
+  local want = ns.Hub and ns.Hub.ShouldShowLauncherTip(inCity() and button ~= nil, tipDone(), windowShown) or false
   if want then
     buildTip()
     Launcher.PositionTip()
@@ -329,58 +368,139 @@ function Launcher.RefreshTip()
 end
 
 ----------------------------------------------------------------------
--- Cue visuals
+-- Cue visuals and visibility
 ----------------------------------------------------------------------
-local function applyGlyphTint()
-  if not button then return end
-  if cueGlow then button.glyph:SetVertexColor(READY_TINT[1], READY_TINT[2], READY_TINT[3])
-  else button.glyph:SetVertexColor(1, 1, 1) end
-end
-
-function Launcher.SetCue(badgeText, glowOn)
-  cueBadge, cueGlow = badgeText, glowOn and true or false
-  if not button then return end
-  if badgeText ~= nil and badgeText ~= "" then
-    button.badgeText:SetText(tostring(badgeText))
+local function paintCue(v)
+  if v.badge ~= nil and v.badge ~= "" then
+    button.badgeText:SetText(tostring(v.badge))
     local w = math.max(13, (button.badgeText:GetStringWidth() or 0) + 6)
     button.badge:SetSize(math.min(w, 21), 12)
     button.badge:Show()
   else
     button.badge:Hide()
   end
-  if cueGlow then
+  if v.glow then
     button.flash:Show()
     if not button.flashAnim:IsPlaying() then button.flashAnim:Play() end
+    button.glyph:SetVertexColor(READY_TINT[1], READY_TINT[2], READY_TINT[3])
   else
     button.flashAnim:Stop()
     button.flash:Hide()
+    button.glyph:SetVertexColor(1, 1, 1)
   end
-  applyGlyphTint()
-  button:SetIgnoreParentAlpha(button.badge:IsShown() or cueGlow)
+end
+
+local function refresh()
+  if button then
+    local v = currentView()
+    paintCue(v)
+    if not inCity() then
+      pulseGroup:Stop()
+      button.pulse:Hide()
+    end
+    button.dot:SetShown(v.dot)
+    button:SetIgnoreParentAlpha(button.badge:IsShown() or v.glow or v.dot)
+    if v.shown ~= button:IsShown() then
+      if v.shown then Launcher.Reanchor(); button:Show() else button:Hide() end
+    end
+  end
+  Launcher.RefreshTip()
   refreshTooltip()
+end
+
+-- The raw cue is kept while outside a city and painted again on return.
+function Launcher.SetCue(badgeText, glowOn)
+  cueBadge, cueGlow = badgeText, glowOn and true or false
+  refresh()
 end
 
 -- One 2 s flash cycle (badge case); the READY glow loops on its own.
 function Launcher.PulseOnce()
-  if not (button and button:IsShown() and pulseGroup) then return end
+  if not (inCity() and button and button:IsShown() and pulseGroup) then return end
   button.pulse:Show()
   pulseGroup:Stop()
   pulseGroup:Play()
 end
 
-----------------------------------------------------------------------
--- Visibility
-----------------------------------------------------------------------
 function Launcher.Apply(state)
   if type(state) == "table" then lastState = state end
-  if button then
-    local want = launcherVisible()
-    if want ~= button:IsShown() then
-      if want then Launcher.Reanchor(); button:Show() else button:Hide() end
-    end
-  end
-  Launcher.RefreshTip()
-  refreshTooltip()
+  refresh()
+end
+
+----------------------------------------------------------------------
+-- Whisper dot (UX 16.1, 16.3): tinted pip layers, two looping AnimationGroups, no per-frame script.
+----------------------------------------------------------------------
+local function pipLayer(parent, layer, size, rgb, alpha)
+  local t = parent:CreateTexture(nil, layer)
+  t:SetTexture(ns.W.TEX.pip)
+  t:SetSize(size, size)
+  t:SetPoint("CENTER")
+  t:SetVertexColor(rgb[1], rgb[2], rgb[3], alpha or 1)
+  return t
+end
+
+local function bounce(region)
+  local group = region:CreateAnimationGroup()
+  group:SetLooping("BOUNCE")
+  return group
+end
+
+local function animation(group, kind)
+  local a = group:CreateAnimation(kind)
+  a:SetDuration(DOT_STEP)
+  a:SetOrder(1)
+  a:SetSmoothing("IN_OUT")
+  return a
+end
+
+local function grow(group, to)
+  local a = animation(group, "Scale")
+  a:SetScaleFrom(1, 1)
+  a:SetScaleTo(to, to)
+  a:SetOrigin("CENTER", 0, 0)
+end
+
+local function buildDot(b)
+  local pink = ns.W.C.whisper
+  local dot = CreateFrame("Frame", nil, b)
+  dot:SetSize(10, 10)
+  dot:SetPoint("CENTER", b, "TOPRIGHT", -4, -4)
+  dot:SetFrameLevel(b:GetFrameLevel() + 4)   -- above the badge and both flash textures
+
+  -- SetSize is the visible diameter x 1.78: the pip disc fills 36 of its 64 px
+  local halo = pipLayer(dot, "ARTWORK", 18, pink)
+  halo:SetBlendMode("ADD")
+  halo:SetAlpha(0.8)
+
+  local core = CreateFrame("Frame", nil, dot)   -- scales as one piece, above the halo
+  core:SetAllPoints()
+  core:SetFrameLevel(b:GetFrameLevel() + 5)
+  pipLayer(core, "BACKGROUND", 18, DOT_RIM)
+  pipLayer(core, "ARTWORK", 14, pink)
+  local spark = pipLayer(core, "OVERLAY", 5, { 1, 1, 1 }, 0.95)
+  spark:ClearAllPoints()
+  spark:SetPoint("CENTER", -1.3, 1.3)
+  dot.Core, dot.Halo = core, halo
+
+  local haloAnim = bounce(halo)
+  grow(haloAnim, 1.7)
+  local fade = animation(haloAnim, "Alpha")
+  fade:SetFromAlpha(0.8)
+  fade:SetToAlpha(0.28)
+  local coreAnim = bounce(core)
+  grow(coreAnim, 1.15)
+
+  dot:Hide()
+  dot:SetScript("OnShow", function() haloAnim:Play(); coreAnim:Play() end)
+  dot:SetScript("OnHide", function() haloAnim:Stop(); coreAnim:Stop() end)
+  b.dot = dot
+end
+
+-- Glyph back to its unpressed position.
+local function restGlyph(b)
+  b.glyph:ClearAllPoints()
+  b.glyph:SetPoint("CENTER")
+  b.glyph:SetAlpha(1)
 end
 
 ----------------------------------------------------------------------
@@ -481,26 +601,30 @@ function Launcher.Create()
     self.glyph:SetPoint("CENTER", -1, -2)
     self.glyph:SetAlpha(0.75)
   end)
-  b:SetScript("OnMouseUp", function(self)
-    self.glyph:ClearAllPoints()
-    self.glyph:SetPoint("CENTER")
-    self.glyph:SetAlpha(1)
-  end)
+  buildDot(b)
+
+  b:SetScript("OnMouseUp", restGlyph)
   b:SetScript("OnClick", function(_, mouse)
-    Launcher.DismissTip()                                  -- before the action; permanent
+    local v = currentView()                                -- read first: opening the window changes it
+    if v.tip then Launcher.DismissTip() end                -- city only; before the action; permanent
     if mouse == "RightButton" then
       if ns.OpenOptions then ns.OpenOptions() end
-    else
+    elseif not (v.action == "WHISPERS" and ns.WhispersPage and ns.WhispersPage.OpenNewestUnread
+      and ns.WhispersPage.OpenNewestUnread()) then
       if ns.MainWindow and ns.MainWindow.Toggle then ns.MainWindow.Toggle() end
     end
   end)
   b:SetScript("OnEnter", function() fillTooltip() end)
   b:SetScript("OnLeave", closeTooltip)
+  -- the button can hide under the mouse, from inside its own click
+  b:SetScript("OnHide", function(self)
+    if tipOpen then closeTooltip() end
+    restGlyph(self)
+  end)
 
   b:Hide()
   button = b
   Launcher.Reanchor()
-  Launcher.SetCue(cueBadge, cueGlow)
   Launcher.Apply(ns.hub or lastState)
   return b
 end
@@ -511,14 +635,18 @@ end
 ns.Bus:Register("TCUI_PLAYER_LOGIN", Launcher, function() Launcher.Create() end)
 ns.Bus:Register("TCUI_HUB_STATE", Launcher, function(state) Launcher.Apply(state) end)
 ns.Bus:Register("TCUI_CUE_CHANGED", Launcher, function(badge, glow) Launcher.SetCue(badge, glow) end)
+ns.Bus:Register("TCUI_WHISPER_UNREAD", Launcher, function(total)
+  unread = tonumber(total) or 0
+  refresh()
+end)
 ns.Bus:Register("TCUI_WINDOW_SHOWN", Launcher, function()
   windowShown = true
-  Launcher.DismissTip()
-  Launcher.RefreshTip()
+  if inCity() then Launcher.DismissTip() end
+  refresh()
 end)
 ns.Bus:Register("TCUI_WINDOW_HIDDEN", Launcher, function()
   windowShown = false
-  Launcher.RefreshTip()
+  refresh()
 end)
 ns.Bus:Register("TCUI_SETTINGS_CHANGED", Launcher, function(path)
   if path == "*" or path == "launcherTipDone" then Launcher.RefreshTip() end

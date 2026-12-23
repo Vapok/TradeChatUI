@@ -1,7 +1,7 @@
 -- UI/Options.lua: "TradeChatUI" Settings canvas page (TCUI-005 BR-1..4, UX §5.1, AD-01 R8).
 -- Registered through Settings.RegisterCanvasLayoutCategory / RegisterAddOnCategory (never InterfaceOptions_AddCategory).
 -- Every control applies live through DB.Set; widgets are built lazily on first show (DB is not initialised at file load).
--- Gate 1 rulings: NO minimap option, NO "Focus compose" keybind; launcher card is cities-only.
+-- Gate 1 rulings: NO minimap option, NO "Focus compose" keybind; launcher shows in cities, or while a whisper is unread.
 local addonName, ns = ...
 
 local W, DB = ns.W, ns.DB
@@ -194,11 +194,11 @@ local function build(child)
   place(wh, makeSlider(wh, 220, 5, 120, 1, function(v) return v .. " min" end,
     function() return G().whisperExpireMinutes end,
     function(v) set("whisperExpireMinutes", v) end), 160, 40)
-  note(wh, "Whisper threads are kept in memory only and cleared this long after you leave a city.", 14, 70)
+  note(wh, "Outside a city, a thread closes after this long without a message. Kept in memory only.", 14, 70)
   y = y + 110 + 10
 
-  -- Chat launcher button (cities) ----------------------------------
-  local ln = newCard(child, y, "Chat launcher button (cities)", 120)
+  -- Chat launcher button -------------------------------------------
+  local ln = newCard(child, y, "Chat launcher button", 120)
   place(ln, makeCheck(ln, "Show unseen-match badge / READY glow",
     "Shows a count of unseen matches and a gold glow when an ad is READY.",
     function() return G().launcher.showBadge end,
@@ -207,7 +207,7 @@ local function build(child)
     "Rate-limited; off by default.",
     function() return G().launcher.playSound end,
     function(v) set("launcher.playSound", v) end), 14, 62)
-  note(ln, "Button shows only in cities. /tcui and the Toggle keybind work anywhere.", 14, 90)
+  note(ln, "Shows in cities, and anywhere while a whisper is unread. /tcui and the keybind work anywhere.", 14, 90)
   y = y + 120 + 10
 
   -- Advertiser defaults --------------------------------------------

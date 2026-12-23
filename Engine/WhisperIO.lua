@@ -5,7 +5,7 @@
 -- Memory only: nothing about a whisper is saved. The one setting read is whisperExpireMinutes (account-wide).
 -- TCUI_WHISPERS_CHANGED(kind, key) never carries message content.
 --   kind = "in" | "out" (a message), "opened", "context" (tag or listing), "evicted" (thread cap),
---          "expired" (city-exit expiry)
+--          "expired" (quiet too long outside a city)
 -- TCUI_WHISPER_SEND_RESULT(key, ok, reason, msg, text) reports the outcome of a dispatched send. It is the only
 -- event here that carries message text. Nothing is ever sent again automatically.
 -- The expiry adapter drives the model from one C_Timer, also while the window is closed. No OnUpdate.
@@ -55,7 +55,7 @@ local function changed(kind, key)
 end
 
 ----------------------------------------------------------------------
--- City-exit expiry: the model computes, this side holds the single timer (A.4)
+-- Expiry: the model computes, this side holds the single timer (A.4, AD-15 2)
 ----------------------------------------------------------------------
 local wakeTimer
 local sync
@@ -283,7 +283,7 @@ function WhisperIO.Send(name, text)
 
   local m = WhisperIO.Model()
   local now = ns.Clock()
-  -- A reply from our tab always has its thread, also outside a city, so the echo has somewhere to go.
+  -- A reply from our tab always has its thread before the call, so the echo has somewhere to go.
   local thread, isNew = m:Open(name, { now = now })
   local target = Names.ToServer(thread.name)
 
@@ -427,7 +427,6 @@ local function capture(dir, text, playerName, specialFlags, guid)
   local thread, isNew = m:Record({
     name = playerName, guid = guid, class = classOf and classOf(guid) or nil,
     dir = dir, text = text, now = now, epoch = ns.Now(),
-    canCreate = (ns.hub and ns.hub.visible) and true or false, -- new threads start in a city / Trade joined
     inView = inView and selected == key,
   })
   if not thread then return end

@@ -121,7 +121,23 @@ function SelfTest.RunAdvertiser()
   return blocked.name == "BLOCKED" and blocked.reason == "EMPTY"
 end
 
--- Hub: pure Evaluate over a canned api, Cue limiter over an injected clock, and the tip truth table. No live WoW state.
+-- TCUI-029 (AD-15 3.2): the launcher's one pure decision, including the unread-whisper dot. No frames.
+function SelfTest.CheckLauncherView(L)
+  if not L.View then return false end
+  local function is(city, unread, window, shown, dot, badge, glow, action, tip)
+    local v = L.View({ inCity = city, unread = unread, windowShown = window, badge = "3", glow = true })
+    return v.shown == shown and v.dot == dot and v.badge == badge and v.glow == glow and v.action == action
+      and v.tip == tip
+  end
+  return is(true, 1, false, true, true, "3", true, "WHISPERS", true)
+    and is(false, 1, false, true, true, nil, false, "WHISPERS", false)
+    and is(false, 1, true, false, false, nil, false, "TOGGLE", false)
+    and is(false, 0, false, false, false, nil, false, "TOGGLE", false)
+    and is(true, 0, false, true, false, "3", true, "TOGGLE", true)
+end
+
+-- Hub: pure Evaluate over a canned api, Cue limiter over an injected clock, the tip truth table and the launcher view.
+-- No live WoW state.
 function SelfTest.RunHub()
   local H = ns.Hub
   if not (H and H.Evaluate and H.NewCue and H.ShouldShowLauncherTip) then return false end
@@ -149,8 +165,19 @@ function SelfTest.RunHub()
   cue:OnWindow(true)
   if cue:BadgeText() ~= nil then return false end
   local T = H.ShouldShowLauncherTip
-  return T(true, false, false) == true and T(true, true, false) == false and T(true, false, true) == false
-    and T(false, false, false) == false and T(nil, nil, nil) == false
+  if not (T(true, false, false) == true and T(true, true, false) == false and T(true, false, true) == false
+    and T(false, false, false) == false and T(nil, nil, nil) == false) then return false end
+  local L = ns.Launcher
+  return not L or SelfTest.CheckLauncherView(L)
+end
+
+-- v1.0.1 ships with the 1.0.0 notes (TCUI-029 BR-14). Exact pairs only: .toc version -> notes version.
+local CARRIED_NOTES = { ["1.0.1"] = "1.0.0" }
+
+function SelfTest.ChangelogVersionOK(tocVersion, notesVersion)
+  if type(tocVersion) ~= "string" or tocVersion == "" then return false end
+  if type(notesVersion) ~= "string" or notesVersion == "" then return false end
+  return notesVersion == tocVersion or CARRIED_NOTES[tocVersion] == notesVersion
 end
 
 -- TCUI-009: Change Log data shape + version matches the .toc (when metadata is readable).
@@ -167,7 +194,9 @@ function SelfTest.RunChangelog()
   local getMeta = C_AddOns and C_AddOns.GetAddOnMetadata
   if getMeta then
     local ok, v = pcall(getMeta, addonName, "Version")
-    if ok and type(v) == "string" and v ~= "" and v ~= d.entries[1].version then return false end
+    if ok and type(v) == "string" and v ~= "" and not SelfTest.ChangelogVersionOK(v, d.entries[1].version) then
+      return false
+    end
   end
   return true
 end
@@ -281,12 +310,11 @@ function SelfTest.RunWhispers()
   local Wh = ns.Whispers
   if not (Wh and Wh.New) then return false end
   local m = Wh.New({ expireSeconds = 900 })
-  local function rec(name, dir, now, canCreate)
-    return m:Record({ name = name, dir = dir, text = "test", now = now, epoch = 0, canCreate = canCreate })
+  local function rec(name, dir, now)
+    return m:Record({ name = name, dir = dir, text = "test", now = now, epoch = 0 })
   end
-  if rec("Test Sender", "in", 1, false) or m.count ~= 0 then return false end
-  local t, isNew = rec("Test Sender", "in", 2, true)
-  if not (t and isNew and rec("Test-Sender", "in", 3, false) == t) then return false end
+  local t, isNew = rec("Test Sender", "in", 2)
+  if not (t and isNew and rec("Test-Sender", "in", 3) == t) then return false end
   if m.count ~= 1 or #t.msgs ~= 2 or t.unread ~= 2 then return false end
   if m:UnreadTotal() ~= 2 or m:UnreadTotal(function() return true end) ~= 0 then return false end
   rec("Test Sender", "out", 4)
@@ -303,11 +331,13 @@ function SelfTest.RunWhispers()
   pending:Add(t.key, "a", "test", 10)
   if #pending:Expire(14) ~= 0 or #pending:Expire(15) ~= 1 then return false end
 
-  -- city exit at 100, confirmed 10 s later: threads last 15 minutes from the exit
+  -- city exit at 100, confirmed 10 s later: a thread lasts 15 minutes from the later of the exit and its last message
   m:SetPresence(false, 100)
   m:SetPresence(false, 110)
+  rec("Test Sender", "in", 500)
   if #m:Tick(999) ~= 0 or m.count ~= 2 then return false end
-  return #m:Tick(1000) == 2 and m.count == 0
+  if #m:Tick(1000) ~= 1 or m:Get(t.key) ~= t then return false end
+  return #m:Tick(1399) == 0 and #m:Tick(1400) == 1 and m.count == 0
 end
 
 -- TCUI-025 (AD-11 5): tier order, and a built W.Overlay really reports root + tier on this engine.
