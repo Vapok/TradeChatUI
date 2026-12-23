@@ -281,12 +281,11 @@ function SelfTest.RunWhispers()
   local Wh = ns.Whispers
   if not (Wh and Wh.New) then return false end
   local m = Wh.New({ expireSeconds = 900 })
-  local function rec(name, dir, now, canCreate)
-    return m:Record({ name = name, dir = dir, text = "test", now = now, epoch = 0, canCreate = canCreate })
+  local function rec(name, dir, now)
+    return m:Record({ name = name, dir = dir, text = "test", now = now, epoch = 0 })
   end
-  if rec("Test Sender", "in", 1, false) or m.count ~= 0 then return false end
-  local t, isNew = rec("Test Sender", "in", 2, true)
-  if not (t and isNew and rec("Test-Sender", "in", 3, false) == t) then return false end
+  local t, isNew = rec("Test Sender", "in", 2)
+  if not (t and isNew and rec("Test-Sender", "in", 3) == t) then return false end
   if m.count ~= 1 or #t.msgs ~= 2 or t.unread ~= 2 then return false end
   if m:UnreadTotal() ~= 2 or m:UnreadTotal(function() return true end) ~= 0 then return false end
   rec("Test Sender", "out", 4)
@@ -303,11 +302,13 @@ function SelfTest.RunWhispers()
   pending:Add(t.key, "a", "test", 10)
   if #pending:Expire(14) ~= 0 or #pending:Expire(15) ~= 1 then return false end
 
-  -- city exit at 100, confirmed 10 s later: threads last 15 minutes from the exit
+  -- city exit at 100, confirmed 10 s later: a thread lasts 15 minutes from the later of the exit and its last message
   m:SetPresence(false, 100)
   m:SetPresence(false, 110)
+  rec("Test Sender", "in", 500)
   if #m:Tick(999) ~= 0 or m.count ~= 2 then return false end
-  return #m:Tick(1000) == 2 and m.count == 0
+  if #m:Tick(1000) ~= 1 or m:Get(t.key) ~= t then return false end
+  return #m:Tick(1399) == 0 and #m:Tick(1400) == 1 and m.count == 0
 end
 
 -- TCUI-025 (AD-11 5): tier order, and a built W.Overlay really reports root + tier on this engine.

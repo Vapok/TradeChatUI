@@ -1,4 +1,4 @@
--- Engine/Whispers.lua: TCUI-023 whisper thread model and city-exit expiry (AD-09 3.4, Addendum A).
+-- Engine/Whispers.lua: TCUI-023 whisper thread model and per-thread expiry outside cities (AD-09 3.4, AD-15 2).
 -- PURE and memory only: no client API, no frames, no clock reads, no saved data. Every time is passed in.
 --   now   = monotonic seconds (createdAt, lastAt, exitAt, ages, ctx.expiresAt, pending sends)
 --   epoch = wall-clock seconds, used only for a message's display time `t`
@@ -116,8 +116,6 @@ end
 
 local function newThread(m, key, name, now)
   local thread = { key = key, name = name, createdAt = now, lastAt = now, unread = 0, msgs = {}, sent = {} }
-  -- A thread that first appears after the countdown ran out gets its own full countdown (P-3).
-  if m.exitAt and now >= m.exitAt + m.expireSeconds then thread.own = true end
   m.threads[key] = thread
   m.count = m.count + 1
   return thread
@@ -148,7 +146,7 @@ local function trimMessages(thread)
   end
 end
 
--- a = { name, class, guid, dir = "in"|"out", text, now, epoch, canCreate, inView }
+-- a = { name, class, guid, dir = "in"|"out", text, now, epoch, inView }
 -- Returns thread|nil, isNew (true when this is the first message of the thread).
 function Model:Record(a)
   if type(a) ~= "table" or (a.dir ~= "in" and a.dir ~= "out") then return nil, false end
@@ -157,7 +155,6 @@ function Model:Record(a)
   if key == "" then return nil, false end
   local thread = self.threads[key]
   if not thread then
-    if a.canCreate == false then return nil, false end
     thread = newThread(self, key, Names.Normalize(a.name), a.now)
   end
   identify(thread, a.class, a.guid)
@@ -307,7 +304,8 @@ function Model:Prune(now, protect)
 end
 
 ----------------------------------------------------------------------
--- City-exit expiry (A.4). Deadlines are computed, never stored.
+-- Expiry (AD-15 2): nothing expires in a city. Outside, each thread counts from the later of its last message
+-- and the city exit. Deadlines are computed, never stored.
 ----------------------------------------------------------------------
 function Model:SetExpireSeconds(sec)
   sec = tonumber(sec)
@@ -319,8 +317,7 @@ local function asleep(m, now)
 end
 
 local function deadlineOf(m, thread)
-  if thread.own then return thread.createdAt + m.expireSeconds end
-  return m.exitAt + m.expireSeconds
+  return math.max(thread.lastAt, m.exitAt) + m.expireSeconds -- callers return first while exitAt is nil
 end
 
 local function purgeDue(m, cutoff)
@@ -342,9 +339,7 @@ function Model:SetPresence(inCity, now)
   if inCity then
     local purged = {}
     if self.exitAt then
-      purged = purgeDue(self, awakeUntil)
-      for _, thread in pairs(self.threads) do thread.own = nil end
-    end
+      purged = purgeDue(self, awakeUntil)    end
     self.exitAt, self.candidateAt = nil, nil
     return purged
   end
