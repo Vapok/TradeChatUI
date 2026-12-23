@@ -53,6 +53,25 @@ local function nounInWindow(text, list, n)
   return hasPhrase(window, list)
 end
 
+-- TCUI-028 (AD-14 2.2): does any "lf" lead straight into a group word ("lf 1 more healer")?
+local function lfGroupHead(text, K)
+  for tail in text:gmatch("%f[%w]lf%f[%W]()") do
+    for w in text:sub(tail):gmatch("%w+") do
+      if K.LF_GROUP_WORDS[w] then return true end
+      if not (K.LF_FILLERS[w] or w:match("^%d+$")) then break end
+    end
+  end
+  return false
+end
+
+local function groupWordAfterLF(text, K)
+  local tail = text:match("%f[%w]lf%f[%W](.*)$")
+  for w in (tail or ""):gmatch("%w+") do
+    if K.LF_GROUP_WORDS[w] then return true end
+  end
+  return false
+end
+
 local function emptyResult(plain)
   return {
     primary = "CHATTER", primaryIntent = "CHATTER", intents = {}, links = {}, itemIDs = {},
@@ -190,6 +209,46 @@ function Parser.Classify(text)
 
   -- Group-finder blocklist: chatter unless a WTS/WTB token is present.
   if not pos.WTS and not pos.WTB and group then pos.LF = nil end
+
+  -- TCUI-028 (AD-14 2.2): LFW / LF count anywhere in the line.
+  local hasItem, serviceLink = false, #craftLinks > 0
+  for i = 1, #links do
+    if links[i].kind == "item" then hasItem = true
+    elseif K.SERVICE_LINK_KINDS[links[i].kind] then serviceLink = true end
+  end
+  local mentioned = serviceWord ~= nil
+  for i = 1, #words do
+    if mentioned then break end
+    mentioned = bare:find(phrasePattern(words[i])) ~= nil
+  end
+  local question = #links == 0 and not mentioned and K.QUESTION_STARTERS[bare:match("^%A*(%a+)") or ""]
+    and not hasPhrase(bare, K.OFFER_SIGNALS)
+  -- LFW / lf work / looking for work: a service offer unless it is a bare "lfw" or a plain question.
+  if op and not question and (#links > 0 or work:gsub("%f[%w]lfw%f[%W]", ""):find("%w")) then
+    pos.WTS = math.min(pos.WTS or op, op)
+    isService, offer = true, true
+  end
+  -- LF. Explicit WTS / WTB lines and offers are untouched.
+  local lf = bare:find("%f[%w]lf%f[%W]") and work:find("%f[%w]lf%f[%W]")
+  if lf and not offer and not firstPhrase(work, K.WTS) and not firstPhrase(work, K.WTB)
+    and (#links > 0 or bare:gsub("%f[%w]lf%f[%W]", ""):find("%w")) then
+    local evidence = serviceLink or mentioned
+    for i = 1, #K.LF_NOUNS do
+      if evidence then break end
+      evidence = K.LF_NOUNS[i] ~= "rogue" and bare:find(phrasePattern(K.LF_NOUNS[i])) ~= nil
+    end
+    if not evidence and hasItem then evidence = hasPhrase(bare, K.LF_CLASS_WORDS) end
+    local noise = hasPhrase(bare, K.GROUP_WORDS) or bare:find("%f[%w]lf%d+m%f[%W]") ~= nil
+      or lfGroupHead(bare, K)
+    if not noise and not evidence and not hasItem then noise = group or groupWordAfterLF(bare, K) end
+    if noise then
+      pos, isService = {}, nil
+    elseif not question then
+      local at = pos.LF or pos.WTB or pos.WTS or lf
+      isService = nil
+      if hasItem and not evidence then pos = { WTB = at } else pos = { LF = at } end
+    end
+  end
 
   local intents, primary, best = {}, "CHATTER", nil
   for intent, p in pairs(pos) do

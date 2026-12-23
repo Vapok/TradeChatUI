@@ -198,6 +198,11 @@ function SelfTest.RunRouting()
     { "WTB [Thorium Ore]", "BUYING", "WTB" },
     { "WTB thorium lockbox unlock", "SERVICES", "WTB" },
     { "LFW Blacksmith 300 " .. EM .. " Arcanite / Thorium gear, tips appreciated", "SERVICES", "LFW" },
+    -- TCUI-028 (AD-14 2): LF / LFW count anywhere; group finding stays chatter (nil, nil).
+    { "LFW Crafting Cooking " .. EM .. " pst", "SERVICES", "LFW" },
+    { "LF anything", "SERVICES", "LF" },
+    { "|cffffffff|Hitem:2840::::::::60:::::|h[Copper Bar]|h|r LF", "BUYING", "WTB" },
+    { "In Org, LF tank for SM" },
   }
   for _, r in ipairs(rows) do
     local ok, p = pcall(P.Classify, r[1])

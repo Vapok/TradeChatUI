@@ -17,7 +17,7 @@ Keywords.LF_ITEM_TRIGGERS = { "lf", "looking for" }
 -- LF (service): a trigger followed by a service noun within LF_WINDOW words.
 -- "lfw" is NOT a request: it is a crafter advert (see OFFER_TRIGGERS, TCUI-011).
 Keywords.LF_TRIGGERS = { "lf", "looking for", "need", "anyone" }
--- Crafter-offering-work phrases: with a profession/craft link on the line they classify as WTS (service offer).
+-- Crafter-offering-work phrases: they classify as WTS (service offer, badge LFW) anywhere in the line (TCUI-028).
 Keywords.OFFER_TRIGGERS = { "lfw", "lf work", "looking for work" }
 Keywords.LF_WINDOW = 4
 -- TCUI-027 (AD-13): service offers without WTS/LFW. A service subject plus an offer signal, unless the sender is asking.
@@ -64,6 +64,21 @@ Keywords.GROUP_PATTERNS = {          -- Lua patterns applied to plain text (word
   "lf%d+m",
   "lf%s+tank", "lf%s+heal", "lf%s+healer", "lf%s+dps", "lf%s+group",
 }
+-- TCUI-028 (AD-14 2.2): "lf <group word>" is group finding, wherever it sits in the line.
+Keywords.LF_GROUP_WORDS = {
+  tank = true, tanks = true, heal = true, heals = true, healer = true, healers = true, dps = true,
+  group = true, grp = true, party = true, guild = true, raid = true, quest = true, quests = true,
+  questing = true, dungeon = true, instance = true,
+}
+Keywords.LF_FILLERS = {
+  a = true, an = true, the = true, one = true, two = true, three = true, more = true, last = true,
+  another = true, some = true, any = true, good = true, melee = true, ranged = true,
+}
+-- Non-item link kinds that make an LF line a service request.
+Keywords.SERVICE_LINK_KINDS = { enchant = true, trade = true, spell = true }
+-- A class named beside an item link is a class-service request ("LF rogue [Thorium Lockbox]"); without one it is not.
+Keywords.LF_CLASS_WORDS = { "rogue", "rogues", "mage", "mages", "warlock", "warlocks" }
+
 Keywords.DUNGEONS = {
   "rfc", "ragefire", "wc", "wailing caverns", "vc", "deadmines", "sfk", "shadowfang",
   "bfd", "stockade", "stockades", "stocks", "gnomer", "gnomeregan", "rfk", "razorfen",
