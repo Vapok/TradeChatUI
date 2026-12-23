@@ -43,6 +43,14 @@ function Changelog.CurrentVersion()
   return (type(v) == "string") and v or ""
 end
 
+-- The seen state is keyed on the newest notes, so a .toc bump without new notes does not reopen the window.
+function Changelog.NotesVersion()
+  local e = entry()
+  local v = e and e.version
+  if type(v) == "string" and v ~= "" then return v end
+  return Changelog.CurrentVersion()
+end
+
 ----------------------------------------------------------------------
 -- UISpecialFrames helpers (Esc ordering, AD-02 7.4)
 ----------------------------------------------------------------------
@@ -105,7 +113,7 @@ end
 ----------------------------------------------------------------------
 local function onClosed()
   if autoOpened and box and box:GetChecked() then
-    ns.DB.Set("lastSeenChangelogVersion", Changelog.CurrentVersion())
+    ns.DB.Set("lastSeenChangelogVersion", Changelog.NotesVersion())
   end
   autoOpened = false
 end
@@ -289,7 +297,7 @@ local function build()
 
   -- Footer
   box = W.CheckBox(f.Content, "Don't show again for this version", function(checked)
-    ns.DB.Set("lastSeenChangelogVersion", checked and Changelog.CurrentVersion() or "")
+    ns.DB.Set("lastSeenChangelogVersion", checked and Changelog.NotesVersion() or "")
   end)
   box:SetPoint("BOTTOMLEFT", f.Content, "BOTTOMLEFT", 14, 8)
   f.DontShow = box
@@ -324,7 +332,7 @@ function Changelog.Open(manual)
   local f = build()
   if manual then
     autoOpened = false
-    box:SetChecked(ns.G().lastSeenChangelogVersion == Changelog.CurrentVersion())
+    box:SetChecked(ns.G().lastSeenChangelogVersion == Changelog.NotesVersion())
   else
     autoOpened = true
     box:SetChecked(true)   -- Gate 1 U-1: checked by default on an auto-open
@@ -354,7 +362,7 @@ end
 
 ns.Bus:Register("TCUI_PLAYER_LOGIN", Changelog, function()
   C_Timer.After(2, function()
-    local current = Changelog.CurrentVersion()
+    local current = Changelog.NotesVersion()
     local surface, markSeen = ns.DB.StartupSurface(ns.G(), current)
     if markSeen then ns.DB.Set("lastSeenChangelogVersion", current) end
     if surface == "CHANGELOG" then
