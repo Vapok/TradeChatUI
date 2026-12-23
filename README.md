@@ -64,11 +64,12 @@ The Trade Chat tab is a quiet place to read Trade and type your own messages.
 
 ### Whispers
 
-The Whispers tab keeps your private conversations in one place. Each player gets one thread, so a back-and-forth with someone stays together.
+The Whispers tab keeps your private conversations in one place. Each player gets one thread, so a back-and-forth with someone stays together. Whispers are captured everywhere, not only in cities.
 
 - Click **Whisper** on a Feed row, or click a player's name in Trade Chat, to open their thread inside TradeChatUI.
 - Type your reply in the box and press Enter to send it.
-- Threads live in memory only. After you leave a city, they are cleared after a set time. You choose that time in the **Whispers** section of Options, anywhere from 5 to 120 minutes. The default is 15 minutes.
+- Threads are kept in memory only and are not saved between sessions.
+- In a city, threads stay open. Outside a city, each thread closes after it has been quiet for a set time. The timer runs for each thread on its own, so a conversation you are still having stays open while you travel between cities. You choose the time in the **Whispers** section of Options, anywhere from 5 to 120 minutes. The default is 15 minutes.
 - Your normal chat windows still show every whisper.
 
 [![Whispers tab with one thread per player](https://raw.githubusercontent.com/Vapok/TradeChatUI/main/Media/whispers-tab.png)](https://raw.githubusercontent.com/Vapok/TradeChatUI/main/Media/whispers-tab.png)
@@ -118,7 +119,11 @@ The preview under the ad shows the number as it will appear. The number is read 
 
 ## City launcher
 
-When you are in a major city, a TradeChatUI button appears on your chat window. Click it to open or close TradeChatUI. The button shows a count of new matches you have not seen yet, and it glows gold when an ad is ready. The first time you visit a city, a short tip explains the button. The button only shows in cities, but `/tcui` and your keybind work anywhere.
+When you are in a major city, a TradeChatUI button appears on your chat window. Click it to open or close TradeChatUI. The button shows a count of new matches you have not seen yet, and it glows gold when an ad is ready. The first time you visit a city, a short tip explains the button.
+
+The button also appears outside a city when a whisper arrives while TradeChatUI is closed. It has a pulsing pink dot. Click it to open TradeChatUI straight on the Whispers tab. Once the unread whispers are read, or once you close the window outside a city, the dot goes away and the button hides again.
+
+`/tcui` and your keybind work anywhere.
 
 ## Footer
 

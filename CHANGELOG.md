@@ -2,20 +2,6 @@
 
 All notable changes to TradeChatUI are listed here. This file follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format, and version numbers follow [Semantic Versioning](https://semver.org/).
 
-## [1.1.0] - 2026-12-22
-
-### Added
-
-- Advertise tab shows how your ad will be listed as you type.
-- A quick tip with WTS, WTB, LF and LFW chips when no tag is set.
-- Source Browser inserts into an empty ad box add an LFW or WTS tag.
-
-### Changed
-
-- WTS, WTB, LF and LFW now count anywhere in a message.
-- LF with an item link lists as Buying; LF for a profession lists as Services.
-- LFW always lists as Services, even when no profession is named.
-
 ## [1.0.0] - 2026-12-22
 
 First release.
