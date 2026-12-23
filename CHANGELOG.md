@@ -2,7 +2,7 @@
 
 All notable changes to TradeChatUI are listed here. This file follows the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format, and version numbers follow [Semantic Versioning](https://semver.org/).
 
-## [1.0.0] - 2026-12-22
+## [1.0.2] - 2026-12-22
 
 First release.
 
