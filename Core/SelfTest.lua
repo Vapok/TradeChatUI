@@ -121,7 +121,23 @@ function SelfTest.RunAdvertiser()
   return blocked.name == "BLOCKED" and blocked.reason == "EMPTY"
 end
 
--- Hub: pure Evaluate over a canned api, Cue limiter over an injected clock, and the tip truth table. No live WoW state.
+-- TCUI-029 (AD-15 3.2): the launcher's one pure decision, including the unread-whisper dot. No frames.
+function SelfTest.CheckLauncherView(L)
+  if not L.View then return false end
+  local function is(city, unread, window, shown, dot, badge, glow, action, tip)
+    local v = L.View({ inCity = city, unread = unread, windowShown = window, badge = "3", glow = true })
+    return v.shown == shown and v.dot == dot and v.badge == badge and v.glow == glow and v.action == action
+      and v.tip == tip
+  end
+  return is(true, 1, false, true, true, "3", true, "WHISPERS", true)
+    and is(false, 1, false, true, true, nil, false, "WHISPERS", false)
+    and is(false, 1, true, false, false, nil, false, "TOGGLE", false)
+    and is(false, 0, false, false, false, nil, false, "TOGGLE", false)
+    and is(true, 0, false, true, false, "3", true, "TOGGLE", true)
+end
+
+-- Hub: pure Evaluate over a canned api, Cue limiter over an injected clock, the tip truth table and the launcher view.
+-- No live WoW state.
 function SelfTest.RunHub()
   local H = ns.Hub
   if not (H and H.Evaluate and H.NewCue and H.ShouldShowLauncherTip) then return false end
@@ -149,8 +165,19 @@ function SelfTest.RunHub()
   cue:OnWindow(true)
   if cue:BadgeText() ~= nil then return false end
   local T = H.ShouldShowLauncherTip
-  return T(true, false, false) == true and T(true, true, false) == false and T(true, false, true) == false
-    and T(false, false, false) == false and T(nil, nil, nil) == false
+  if not (T(true, false, false) == true and T(true, true, false) == false and T(true, false, true) == false
+    and T(false, false, false) == false and T(nil, nil, nil) == false) then return false end
+  local L = ns.Launcher
+  return not L or SelfTest.CheckLauncherView(L)
+end
+
+-- v1.0.1 ships with the 1.0.0 notes (TCUI-029 BR-14). Exact pairs only: .toc version -> notes version.
+local CARRIED_NOTES = { ["1.0.1"] = "1.0.0" }
+
+function SelfTest.ChangelogVersionOK(tocVersion, notesVersion)
+  if type(tocVersion) ~= "string" or tocVersion == "" then return false end
+  if type(notesVersion) ~= "string" or notesVersion == "" then return false end
+  return notesVersion == tocVersion or CARRIED_NOTES[tocVersion] == notesVersion
 end
 
 -- TCUI-009: Change Log data shape + version matches the .toc (when metadata is readable).
@@ -167,7 +194,9 @@ function SelfTest.RunChangelog()
   local getMeta = C_AddOns and C_AddOns.GetAddOnMetadata
   if getMeta then
     local ok, v = pcall(getMeta, addonName, "Version")
-    if ok and type(v) == "string" and v ~= "" and v ~= d.entries[1].version then return false end
+    if ok and type(v) == "string" and v ~= "" and not SelfTest.ChangelogVersionOK(v, d.entries[1].version) then
+      return false
+    end
   end
   return true
 end
