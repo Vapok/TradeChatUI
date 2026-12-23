@@ -25,6 +25,7 @@ local CLEAR = { 0, 0, 0, 0 }
 local HOVER_EDGE = { 0.722, 0.588, 0.18, 1 }     -- #B8962E
 local SLOT_ART = "Interface\\Buttons\\UI-Quickslot2"
 local CHAT_ICON = "Interface\\ChatFrame\\UI-ChatIcon-Chat-Up"
+local NO_ROOM = "No room left in this ad for that."
 
 local page
 local editBox
@@ -34,6 +35,7 @@ local rowsCache = {}                 -- key -> AdSources.Rows(...)
 local chipList = {}                  -- AdSources.List(...) snapshot
 local lastFail
 local hinted = {}                    -- profession name -> true once the capture hint was printed (session only)
+local commitDraft, setDraft          -- TCUI-028: the one draft save path, assigned below the refresh helpers
 
 ----------------------------------------------------------------------
 -- Pure helpers (unit-testable)
@@ -176,12 +178,22 @@ end
 -- AD-08 4.4: insert all of it or nothing, so a link is never cut in half. Raw length over 255 is fine.
 local function fitsBox(box, text)
   if Util.FitsChatBytes((box:GetText() or "") .. text) then return true end
-  ns.Print("No room left in this ad for that.")
+  ns.Print(NO_ROOM)
   return false
 end
 
-local function insertIntoBox(text)
-  if not (editBox and text and fitsBox(editBox, text)) then return false end
+-- TCUI-028 (AD-14 4.2): into an empty or whitespace-only box the insert starts with the row's keyword.
+-- "Empty" is the raw box text, so a lone %sl% counts as text.
+local function insertIntoBox(text, tag)
+  if not (editBox and text) then return false end
+  if tag and Util.Trim(editBox:GetText() or "") == "" then
+    local full = tag .. " " .. text
+    if not Util.FitsChatBytes(full) then ns.Print(NO_ROOM); return false end
+    editBox:SetFocus()
+    setDraft(page, full)   -- replaces any whitespace, so the ad starts with the tag
+    return true
+  end
+  if not fitsBox(editBox, text) then return false end
   editBox:SetFocus()
   editBox:Insert(text)
   return true
@@ -339,6 +351,29 @@ end
 local function refreshTemplateWidgets(p)
   local active = Advertiser.Templates.Active()
   p.DropText:SetText(active and active.name or "No template")
+end
+
+----------------------------------------------------------------------
+-- Draft save path (typing and programmatic writes)
+----------------------------------------------------------------------
+-- Autosave: the campaign posts the saved template text, so the preview == what will be sent.
+function commitDraft(p)
+  local T = Advertiser.Templates
+  local text = boxText()
+  local id = T.ActiveId()
+  if id then T.Save(id, text)
+  elseif Util.Trim(text) ~= "" then T.New("Ad", text) end
+  if Advertiser.IsRunning() then Advertiser.Check() end
+  refreshPreview(p); refreshCounter(p); refreshStatus(p); refreshActionBar(p)
+  refreshTemplateWidgets(p)
+end
+
+-- Saves itself instead of relying on OnTextChanged; a late event only saves the same text again.
+function setDraft(p, text)
+  suppressText = true
+  editBox:SetText(text)
+  suppressText = false
+  commitDraft(p)
 end
 
 ----------------------------------------------------------------------
@@ -602,14 +637,14 @@ end
 local function insertRow(d)
   if d and d.header then
     local r = AdvertisePage.ResolveHeader(d)   -- may refresh the list: only locals are used from here on
-    if insertIntoBox(r.insert) and r.linkState == "CAPTURE" and not hinted[r.profession] then
+    if insertIntoBox(r.insert, r.tag) and r.linkState == "CAPTURE" and not hinted[r.profession] then
       hinted[r.profession] = true
       ns.Print("Open your " .. r.profession .. " window once to make this a clickable link.")
     end
     return
   end
   -- Uncached item (fallback link has no colour code) never inserts until item info loads.
-  if d and d.insert and not (d.link and d.link:find("|Hitem:", 1, true) and not d.link:find("|c", 1, true)) then insertIntoBox(d.insert) end
+  if d and d.insert and not (d.link and d.link:find("|Hitem:", 1, true) and not d.link:find("|c", 1, true)) then insertIntoBox(d.insert, d.tag) end
 end
 
 local function buildSourceRow(row)
@@ -1093,15 +1128,7 @@ local function buildComposer(p)
   box:HookScript("OnEditFocusLost", function() ring.Show(false) end)
   box:SetScript("OnTextChanged", function()
     if suppressText then return end
-    -- Autosave: the campaign posts the saved template text, so the preview == what will be sent.
-    local T = Advertiser.Templates
-    local text = box:GetText() or ""
-    local id = T.ActiveId()
-    if id then T.Save(id, text)
-    elseif Util.Trim(text) ~= "" then T.New("Ad", text) end
-    if Advertiser.IsRunning() then Advertiser.Check() end
-    refreshPreview(p); refreshCounter(p); refreshStatus(p); refreshActionBar(p)
-    refreshTemplateWidgets(p)
+    commitDraft(p)
   end)
   editBox = box
   p.Box = box

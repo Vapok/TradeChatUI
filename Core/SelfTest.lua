@@ -242,7 +242,17 @@ function SelfTest.RunSources()
   if without.linkState ~= "CAPTURE" or without.insert ~= "Crafting Enchanting " .. EM .. " pst" then return false end
   if not U.FitsChatBytes(with.insert) or U.FitsChatBytes(string.rep("a", 1280)) then return false end
   if Se.MatchKey(with.insert) ~= Se.MatchKey("Crafting " .. echo .. " " .. EM .. " pst") then return false end
-  return Se.MatchKey(with.insert) ~= Se.MatchKey(without.insert)
+  if Se.MatchKey(with.insert) == Se.MatchKey(without.insert) then return false end
+
+  -- TCUI-028: every row type carries its empty-box keyword.
+  if with.tag ~= "LFW" or without.tag ~= "LFW" then return false end
+  local canned = { bags = { [10] = 1 }, professions = { [164] = { name = "Blacksmithing", known = { [1] = "Plate" } } } }
+  local function tagOf(key, i)
+    local row = S.Rows(key, canned, { services = function() return { { label = "Pick Pocket" } } end })[i]
+    return row and row.tag
+  end
+  return tagOf("PROFESSION:164", 1) == "LFW" and tagOf("PROFESSION:164", 2) == "LFW"
+    and tagOf("SERVICES", 1) == "LFW" and tagOf("BAGS", 1) == "WTS"
 end
 
 -- TCUI-023: Whispers model on a SCRATCH instance with canned data. Never touches the live model or WhisperIO, so
