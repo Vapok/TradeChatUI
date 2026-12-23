@@ -18,7 +18,7 @@ The window has six tabs along the bottom: **Selling**, **Buying**, **Services**,
 These three tabs sort Trade posts for you:
 
 - **Selling** shows WTS posts for goods from all of Trade.
-- **Buying** shows WTB posts for goods from all of Trade.
+- **Buying** shows WTB posts, and LF posts that link an item, for goods from all of Trade.
 - **Services** shows crafting and class services, both offers (WTS or LFW) and requests (LF or WTB).
 
 [![Selling tab with WTS posts sorted for your character](https://raw.githubusercontent.com/Vapok/TradeChatUI/main/Media/selling-tab.png)](https://raw.githubusercontent.com/Vapok/TradeChatUI/main/Media/selling-tab.png)
@@ -90,6 +90,20 @@ The Advertise tab helps you post your own ads for items and services.
 Built-in guardrails limit how often ads can go out, so the addon will tell you when it needs to wait.
 
 [![Advertise tab with saved templates and recipe list](https://raw.githubusercontent.com/Vapok/TradeChatUI/main/Media/advertise-tab.png)](https://raw.githubusercontent.com/Vapok/TradeChatUI/main/Media/advertise-tab.png)
+
+### Tags and quick fixes
+
+Other TradeChatUI users sort your ad by a tag in the message: **WTS**, **WTB**, **LF**, or **LFW**. A tag works anywhere in the message as long as it is a whole word, so `Copper Chain Belt WTS` sorts the same as `WTS Copper Chain Belt`.
+
+As you type, the Advertise tab shows a small pill with the tag it sees:
+
+- **WTS** or **WTB** for goods.
+- **LF** with an item link is a Buying request. **LF** for a profession or class service is a Services request.
+- **LFW** is always a Services post.
+
+If your ad has no tag, a short amber tip appears with four chips: **+ WTS**, **+ WTB**, **+ LFW**, and **+ LF**. Click a chip to put its tag at the start of your ad. If the ad already starts with a tag, the chip swaps it out instead of adding a second one. If the new tag would push the ad past 255 characters, the chip does nothing and shows **No room left** for a moment. The tip never stops you from posting.
+
+When the ad box is empty, adding a recipe, a class service, or a profession from the source list starts the ad with `LFW `. Adding a bag item starts it with `WTS `. If the box already has text, the item goes in at your cursor and no tag is added.
 
 ### Skill level in your ads
 

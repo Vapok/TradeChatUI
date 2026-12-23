@@ -7,6 +7,14 @@ local addonName, ns = ...
 ns.ChangelogData = {
   caption = "Maintained by Vapok",
   entries = {
+    { version = "1.1.0", notes = {
+      { kind = "New", text = "Advertise tab shows how your ad will be listed as you type." },
+      { kind = "New", text = "A quick tip with WTS, WTB, LF and LFW chips when no tag is set." },
+      { kind = "New", text = "Source Browser inserts into an empty ad box add an LFW or WTS tag." },
+      { kind = "Changed", text = "WTS, WTB, LF and LFW now count anywhere in a message." },
+      { kind = "Changed", text = "LF with an item link lists as Buying; LF for a profession lists as Services." },
+      { kind = "Changed", text = "LFW always lists as Services, even when no profession is named." },
+    } },
     { version = "1.0.0", notes = {
       { kind = "New", text = "Selling, Buying and Services tabs sort live Trade posts for you." },
       { kind = "New", text = "All or Relevant on each tab; gold rows fit your character." },
