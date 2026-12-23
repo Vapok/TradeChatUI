@@ -208,7 +208,27 @@ function SelfTest.RunRouting()
     local ok, p = pcall(P.Classify, r[1])
     if not (ok and type(p) == "table" and p.category == r[2] and p.badge == r[3]) then return false end
   end
-  return true
+  local AP = ns.AdvertisePage
+  return not AP or SelfTest.CheckAdvertiseHints(AP, P.Classify)
+end
+
+-- TCUI-028 C106: the Advertise page's pure hint helpers. No frames, nothing saved or sent.
+function SelfTest.CheckAdvertiseHints(AP, classify)
+  if not (AP.HintModel and AP.ApplyTag and AP.DraftFits and AP.ComposerLayout) then return false end
+  if AP.HintModel("", classify).mode ~= "EMPTY" or AP.HintModel("hello there", classify).mode ~= "CHATTER" then
+    return false
+  end
+  for _, tag in ipairs({ "WTS", "WTB", "LFW", "LF" }) do
+    local m = AP.HintModel(AP.ApplyTag("hello there", tag), classify)
+    if m.mode ~= "MATCH" or m.badge ~= tag then return false end
+  end
+  if AP.ApplyTag("LF LFW stuff", "WTB") ~= "WTB stuff" or AP.ApplyTag("LF2M DM", "WTS") ~= "WTS LF2M DM" then
+    return false
+  end
+  if not AP.DraftFits(string.rep("x", 255), {}) or AP.DraftFits(string.rep("x", 256), {}) then return false end
+  local small, large = AP.ComposerLayout(736, 300), AP.ComposerLayout(976, 500)
+  return small.oneRow and small.oneLineStatus and small.hintH == 18
+    and not large.oneRow and not large.oneLineStatus and large.hintH == 38
 end
 
 -- TCUI-015 C60: Sources (AdSources.List) over a canned dual-profession profile. Pure, no WoW API.
