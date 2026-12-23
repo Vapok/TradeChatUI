@@ -140,8 +140,18 @@ function WhispersPage.MetaText(threads, unread)
 end
 
 function WhispersPage.EmptyText(minutes)
-  return string.format("Whispers you send or receive in a city appear here, one thread per player. Threads are kept "
-    .. "in memory only and are cleared %d minutes after you leave a city.", tonumber(minutes) or 15)
+  return string.format("Whispers you send or receive appear here from anywhere, one thread per player. Threads are "
+    .. "kept in memory only. Outside a city, a thread closes after %d minutes without a message.",
+    tonumber(minutes) or 15)
+end
+
+-- list is newest first (Model:List). The first thread with unread that is not snoozed, else nil.
+function WhispersPage.NewestUnread(list, isSnoozed)
+  for i = 1, #list do
+    local t = list[i]
+    if (t.unread or 0) > 0 and not (isSnoozed and isSnoozed(t.key)) then return t.key end
+  end
+  return nil
 end
 
 function WhispersPage.JumpLabel(n)
@@ -224,10 +234,17 @@ function WhispersPage.Draft(key)
   return key and drafts[key] or ""
 end
 
+local lastUnread = 0
+
+-- The one place that totals unread; it runs while the page is hidden. The launcher is told a number only, on change.
 local function updateBadge(m)
   local total = m:UnreadTotal(WhispersPage.IsSnoozed)
   local MW = ns.MainWindow
   if MW and MW.SetTabCount then MW.SetTabCount("WHISPERS", total, total) end
+  if total ~= lastUnread then
+    lastUnread = total
+    ns.Bus:Fire("TCUI_WHISPER_UNREAD", total)
+  end
   return total
 end
 
@@ -1134,17 +1151,33 @@ local function applyPrefill(key, text)
   if shown and pageVisible() and not welcomeShown() then page.Box:SetFocus() end
 end
 
-function WhispersPage.OpenThread(name, opts)
+-- Shows the window on this tab with the thread selected. The selection is set BEFORE the window shows: with Whispers
+-- as the saved tab, showing first would display, and mark read, the previously selected thread.
+local function reveal(key)
   local MW = ns.MainWindow
-  local thread = ns.WhisperIO and ns.WhisperIO.Open(name, opts)
-  if not (thread and MW) then return false end
   dismissClose(page, false)
-  selectedKey = thread.key
+  selectedKey = key
   MW.Show()
   MW.SelectTab("WHISPERS")
   WhispersPage.Sync()
   if page then scrollToSelected(page) end
+end
+
+function WhispersPage.OpenThread(name, opts)
+  local thread = ns.WhisperIO and ns.WhisperIO.Open(name, opts)
+  if not (thread and ns.MainWindow) then return false end
+  reveal(thread.key)
   applyPrefill(thread.key, opts and opts.prefill)
+  return true
+end
+
+-- Launcher click while the dot shows. false (nothing unread) lets the caller toggle the window instead.
+function WhispersPage.OpenNewestUnread()
+  local m = model()
+  if not (m and ns.MainWindow) then return false end
+  local key = WhispersPage.NewestUnread(m:List(), WhispersPage.IsSnoozed)
+  if not key then return false end
+  reveal(key)
   return true
 end
 

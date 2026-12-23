@@ -29,6 +29,7 @@ local HEX = {
   reasonKnownRecipe = "6CCB5F", reasonClassService = "B58CE8", reasonBagItem = "6CB4E8",
   reasonWatchlist = "FFD100", reasonUnlearned = "F0A23B", reasonMat = "D2B07A", reasonClassItem = "8FD0FF",
   tradeChat = "FFC0C0",
+  whisper = "FF80FF",   -- TCUI-029: launcher dot and its tooltip line
   -- AD-02 sec 5.1 / UX sec 10.13 additions (tabs, count badges, opaque tooltip)
   tabActTop = "7A5C1E", tabActMid = "5A4318", tabActBot = "3A2C16",
   tabInTop = "2A2013", tabInBot = "150F09", tabRimIn = "5A4731",
